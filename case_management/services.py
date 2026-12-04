@@ -17,7 +17,8 @@ from core.services.utils import check_authentication, output_exception, output_r
 from core.signals import register_service_signal
 
 from case_management.apps import (
-    MATERIAL_PAYMENT_FIELDS, NON_MATERIAL_PAYMENT_FIELDS, CaseManagementConfig,
+    MATERIAL_PAYMENT_FIELDS, NON_MATERIAL_PAYMENT_FIELDS, SYSTEM_HOUSEHOLD_DEACTIVATION_REASONS,
+    CaseManagementConfig,
 )
 from case_management.models import (
     Channel, ChangeType, DeactivationMode, FollowUpCategory, FollowUpRemark, FollowUpStatus,
@@ -45,6 +46,15 @@ _IN_CASE_MANAGEMENT = contextvars.ContextVar('case_management_active', default=F
 
 def in_case_management():
     return _IN_CASE_MANAGEMENT.get()
+
+
+def _fixing_unapplied(account):
+    """An unapplied payment was approved in its payroll: its account fix is verified again, not pre-audited."""
+    try:
+        from tasaf_payment.returned import in_unapplied_flow
+    except ImportError:
+        return False
+    return in_unapplied_flow(account)
 
 
 @contextmanager
@@ -277,7 +287,8 @@ class PaymentChangeService:
                 setattr(account, field, delta['after'])
             if is_material:
                 account.verification_status = VerificationStatus.PENDING
-                account.pre_audit_status = PreAuditStatus.PENDING
+                if not _fixing_unapplied(account):
+                    account.pre_audit_status = PreAuditStatus.PENDING
             account.save(user=self.user)
 
             audit = PaymentChangeAudit(
@@ -534,7 +545,8 @@ class HouseholdCaseService:
         require_in_scope(self.user, group)
         v.validate_version(group, version)
         v.validate_reason(reason_code, reason_text,
-                          CaseManagementConfig.household_deactivation_reasons,
+                          list(CaseManagementConfig.household_deactivation_reasons)
+                          + (SYSTEM_HOUSEHOLD_DEACTIVATION_REASONS if _approved else []),
                           required=True,
                           min_text_length=CaseManagementConfig.reason_text_min_length)
         v.validate_effective_date(effective_date)
