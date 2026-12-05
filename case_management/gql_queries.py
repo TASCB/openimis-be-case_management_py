@@ -132,6 +132,8 @@ class CasePendingDataUpdateGQLType(DjangoObjectType):
     uuid = graphene.String(source='uuid')
     changes = graphene.JSONString(
         description="Before/after of the changed fields, from the task (proposed) or history (applied).")
+    notes = graphene.JSONString(description="Reviewers' notes, oldest first: [{id, note, by, at}].")
+    tmo_decision = graphene.JSONString(description="The TMO approval a TMU-stage edit carries: {by_name, at, note}.")
 
     class Meta:
         model = PendingDataUpdate
@@ -149,6 +151,7 @@ class CasePendingDataUpdateGQLType(DjangoObjectType):
             "channel": ["exact", "in", "isnull"],
             "is_proposal": ["exact"],
             "is_addition": ["exact"],
+            "review_stage": ["exact", "in", "isnull"],
             "submitted_by_id": ["exact"],
             "date_created": ["exact", "gt", "gte", "lt", "lte"],
             "is_deleted": ["exact"],
@@ -162,6 +165,15 @@ class CasePendingDataUpdateGQLType(DjangoObjectType):
     def resolve_changes(root, info):
         from case_management.services import pending_changes
         return pending_changes(root)
+
+    def resolve_notes(root, info):
+        from case_management.services import pending_notes
+        return pending_notes(root)
+
+    def resolve_tmo_decision(root, info):
+        from case_management.services import TMO_DECISION
+        decision = (root.summary or {}).get(TMO_DECISION)
+        return {k: decision.get(k) for k in ('by_name', 'at', 'note')} if decision else None
 
 
 class VerificationAttemptGQLType(graphene.ObjectType):

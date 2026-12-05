@@ -86,6 +86,11 @@ class PendingStatus(models.TextChoices):
     SUPERSEDED = 'SUPERSEDED', _('Superseded')
 
 
+class ReviewStage(models.TextChoices):
+    TMO = 'TMO', _('TMO review')
+    TMU = 'TMU', _('TMU review')
+
+
 class Severity(models.TextChoices):
     INFO = 'INFO', _('Info')
     WARNING = 'WARNING', _('Warning')
@@ -328,6 +333,7 @@ class PendingDataUpdate(HistoryModel):
     channel = models.CharField(max_length=20, choices=Channel.choices, null=True, blank=True)
     is_proposal = models.BooleanField(default=False)
     is_addition = models.BooleanField(default=False)
+    review_stage = models.CharField(max_length=10, choices=ReviewStage.choices, null=True, blank=True)
     submitted_by = models.ForeignKey(
         User, models.DO_NOTHING, related_name='case_submitted_updates',
     )
@@ -359,3 +365,19 @@ class PendingDataUpdate(HistoryModel):
         if queryset is None:
             queryset = cls.objects.all()
         return _scope_to_user(queryset, user, 'location')
+
+
+class PendingUpdateNote(HistoryModel):
+    pending_update = models.ForeignKey(PendingDataUpdate, models.DO_NOTHING, related_name='notes')
+    note = models.TextField()
+
+    class Meta:
+        managed = True
+        db_table = 'case_PendingUpdateNote'
+        indexes = [models.Index(fields=['pending_update'], name='case_pun_pending_idx')]
+
+    @classmethod
+    def get_queryset(cls, queryset, user):
+        if queryset is None:
+            queryset = cls.objects.all()
+        return _scope_to_user(queryset, user, 'pending_update__location')

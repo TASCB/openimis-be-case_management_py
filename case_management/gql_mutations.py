@@ -383,10 +383,31 @@ class DecidePendingUpdateMutation(BaseMutation):
 
     @classmethod
     def _validate_mutation(cls, user, **data):
-        _require(user, CaseManagementConfig.gql_pending_update_decide_perms)
+        try:
+            _require(user, CaseManagementConfig.gql_pending_update_decide_perms)
+        except PermissionDenied:
+            _require(user, CaseManagementConfig.gql_pending_update_tmu_decide_perms)
 
     @classmethod
     def _mutate(cls, user, **data):
         _strip_client(data)
         return _run(lambda: PendingUpdateService(user).decide(
             pending_id=data['pending_id'], approve=data['approve'], note=data.get('note')))
+
+
+class AddPendingUpdateNoteMutation(BaseMutation):
+    _mutation_module = "case_management"
+    _mutation_class = "AddPendingUpdateNoteMutation"
+
+    class Input(OpenIMISMutation.Input):
+        pending_id = graphene.UUID(required=True)
+        note = graphene.String(required=True)
+
+    @classmethod
+    def _validate_mutation(cls, user, **data):
+        _require(user, CaseManagementConfig.gql_pending_update_note_perms)
+
+    @classmethod
+    def _mutate(cls, user, **data):
+        _strip_client(data)
+        return _run(lambda: PendingUpdateService(user).add_note(pending_id=data['pending_id'], note=data['note']))

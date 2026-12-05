@@ -13,7 +13,7 @@ from case_management.gql_mutations import (
     AddPaymentAccountMutation,
     ProposeMemberAddMutation,
     AddFollowUpRemarkMutation, DeactivateHouseholdMutation, DeactivateMemberMutation,
-    DecidePendingUpdateMutation, ReactivateHouseholdMutation, ReactivateMemberMutation,
+    AddPendingUpdateNoteMutation, DecidePendingUpdateMutation, ReactivateHouseholdMutation, ReactivateMemberMutation,
     ReversePropagationMutation,
     UpdateFollowUpRemarkMutation, UpdateHouseholdRepresentativeMutation,
     UpdatePaymentDetailsMutation, UpdatePaymentPhoneMutation,
@@ -331,3 +331,4 @@ class Mutation(graphene.ObjectType):
     add_follow_up_remark = AddFollowUpRemarkMutation.Field()
     update_follow_up_remark = UpdateFollowUpRemarkMutation.Field()
     decide_pending_update = DecidePendingUpdateMutation.Field()
+    add_pending_update_note = AddPendingUpdateNoteMutation.Field()

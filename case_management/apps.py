@@ -53,6 +53,8 @@ DEFAULT_CONFIG = {
     # Pending updates / banner
     'gql_pending_update_search_perms': ['290501'],
     'gql_pending_update_decide_perms': ['290502'],
+    'gql_pending_update_tmu_decide_perms': ['290503'],
+    'gql_pending_update_note_perms': ['290504'],
 
     'enforce_payment_change_reason': False,
     'enable_payment_change_approval': False,
@@ -72,6 +74,9 @@ DEFAULT_CONFIG = {
     'payment_change_reasons': DEFAULT_PAYMENT_CHANGE_REASONS,
     'data_update_severity': DEFAULT_DATA_UPDATE_SEVERITY,
 
+    'pending_update_tmu_review': True,
+    'pending_update_tmu_review_types': ['HOUSEHOLD_UPDATE', 'MEMBER_UPDATE', 'REPRESENTATIVE_CHANGE', 'DEACTIVATION'],
+
     'seed_rights': True,
 }
 
@@ -80,7 +85,7 @@ ALL_RIGHTS = [
     290201, 290203, 290204,
     290301, 290302, 290303,
     290401, 290402, 290403,
-    290501, 290502,
+    290501, 290502, 290503, 290504,
 ]
 
 MATERIAL_PAYMENT_FIELDS = frozenset({
@@ -107,6 +112,10 @@ class CaseManagementConfig(AppConfig):
     gql_followup_create_perms = []
     gql_followup_update_perms = []
     gql_pending_update_search_perms = []
+    gql_pending_update_tmu_decide_perms = []
+    gql_pending_update_note_perms = []
+    pending_update_tmu_review = True
+    pending_update_tmu_review_types = []
     gql_pending_update_decide_perms = []
 
     enforce_payment_change_reason = False

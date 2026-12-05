@@ -257,6 +257,15 @@ def on_data_update_task_complete(**kwargs):
         logger.exception('case_management: data update task completion consumer failed')
 
 
+def before_task_completed(**kwargs):
+    from case_management.services import guard_task_completion
+
+    args, kwds, _ = _payload(kwargs)
+    obj_data = args[0] if args else kwds.get('obj_data')
+    if isinstance(obj_data, dict) and obj_data.get('id'):
+        guard_task_completion(obj_data['id'], bool(obj_data.get('failed')))
+
+
 def bind_service_signals():
     from core.service_signals import ServiceSignalBindType
     from core.signals import bind_service_signal
@@ -269,6 +278,7 @@ def bind_service_signals():
         ('task_service.create', on_data_update_task_created),
         ('task_service.complete_task', on_data_update_task_complete),
     ) + tuple((name, after) for name, (_, after) in _DIRECT_UPDATE_HANDLERS.items())
+    bind_service_signal('task_service.complete_task', before_task_completed, bind_type=ServiceSignalBindType.BEFORE)
     for name, (before, _) in _DIRECT_UPDATE_HANDLERS.items():
         try:
             bind_service_signal(name, before, bind_type=ServiceSignalBindType.BEFORE)

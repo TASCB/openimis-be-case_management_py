@@ -23,7 +23,7 @@ from case_management.apps import (
 from case_management.models import (
     Channel, ChangeType, DeactivationMode, FollowUpCategory, FollowUpRemark, FollowUpStatus,
     HouseholdDeactivation, MemberDeactivation, PaymentChangeAudit, PendingDataUpdate,
-    PendingStatus, Severity, UpdateType,
+    PendingStatus, PendingUpdateNote, ReviewStage, Severity, UpdateType,
 )
 from case_management import validation as v
 
@@ -1079,6 +1079,7 @@ class PendingUpdateService:
             severity=severity, task=task, approval_request=approval_request,
             summary=summary or {}, channel=resolve_channel(channel),
             is_proposal=is_proposal, is_addition=is_addition, submitted_by=self.user,
+            review_stage=ReviewStage.TMO if needs_tmu_review(is_proposal, update_type) else None,
             json_ext=json_ext)
         record.save(user=self.user)
         return record
@@ -1087,13 +1088,35 @@ class PendingUpdateService:
     @register_service_signal('case_pending_service.decide')
     @_service_result
     def decide(self, pending_id, approve, note=None):
-        record = PendingDataUpdate.objects.filter(
+        with transaction.atomic():
+            return self._decide(pending_id, approve, note)
+
+    def _decide(self, pending_id, approve, note):
+        record = PendingDataUpdate.objects.select_for_update().filter(
             id=pending_id, status=PendingStatus.PENDING, is_deleted=False).first()
         v.require(record, v.CM_NOT_FOUND, 'No pending update with that id')
         require_in_scope(self.user, pending=record)
         v.require(record.submitted_by_id != getattr(self.user, 'id', None), v.CM_SELF_APPROVAL,
                   'An update cannot be approved by the person who submitted it')
 
+        stage = review_stage(record)
+        if stage == ReviewStage.TMU:
+            v.require(self.user.has_perms(CaseManagementConfig.gql_pending_update_tmu_decide_perms),
+                      v.CM_WRONG_REVIEW_STAGE, 'This update is waiting for TMU review')
+            v.require((record.summary or {}).get(TMO_DECISION, {}).get('by') != str(self.user.id),
+                      v.CM_SELF_APPROVAL, 'The TMO who approved this update cannot also give the TMU approval')
+            if approve:
+                record.json_ext = {**(record.json_ext or {}), TMU_CLEARED: True}
+                record.save(user=self.user)
+                return self._apply_decision(record, approve, note)
+        else:
+            v.require(self.user.has_perms(CaseManagementConfig.gql_pending_update_decide_perms),
+                      v.CM_WRONG_REVIEW_STAGE, 'This update is waiting for TMO review')
+            if stage == ReviewStage.TMO and approve:
+                return self._send_to_tmu(record, note)
+        return self._apply_decision(record, approve, note)
+
+    def _apply_decision(self, record, approve, note):
         if record.is_proposal and record.task_id:
             return self._decide_proposal(record, approve, note)
         if record.is_proposal and (record.json_ext or {}).get(MOBILE_PROPOSAL):
@@ -1111,6 +1134,28 @@ class PendingUpdateService:
                         self.user, record,
                         f'Flagged on review: {", ".join(record.summary.get("fields") or [])}. {note or ""}')
         return output_result_success({'id': str(record.id), 'status': record.status})
+
+    def _send_to_tmu(self, record, note):
+        record.review_stage = ReviewStage.TMU
+        record.summary = {**(record.summary or {}), TMO_DECISION: {
+            'by': str(self.user.id), 'by_name': _person_name(self.user),
+            'at': timezone.now().isoformat(), 'note': note}}
+        record.save(user=self.user)
+        return output_result_success({'id': str(record.id), 'status': record.status,
+                                      'review_stage': record.review_stage})
+
+    @check_authentication
+    @register_service_signal('case_pending_service.add_note')
+    @_service_result
+    def add_note(self, pending_id, note):
+        record = PendingDataUpdate.objects.filter(id=pending_id, is_deleted=False).first()
+        v.require(record, v.CM_NOT_FOUND, 'No pending update with that id')
+        require_in_scope(self.user, pending=record)
+        text = (note or '').strip()
+        v.require(text, v.CM_NOTE_REQUIRED, 'Write the note first')
+        row = PendingUpdateNote(pending_update=record, note=text)
+        row.save(user=self.user)
+        return output_result_success({'id': str(row.id), 'pending_id': str(record.id)})
 
     def _decide_mobile_proposal(self, record, approve, note):
         proposal = record.json_ext[MOBILE_PROPOSAL]
@@ -1178,6 +1223,45 @@ class PendingUpdateService:
             record.status = status
             record.resolved_at = timezone.now()
             record.save(user=self.user)
+
+
+TMO_DECISION = 'tmo_decision'
+TMU_CLEARED = 'tmu_cleared'
+
+
+def needs_tmu_review(is_proposal, update_type):
+    return bool(is_proposal and CaseManagementConfig.pending_update_tmu_review
+                and update_type in (CaseManagementConfig.pending_update_tmu_review_types or ()))
+
+
+def review_stage(record):
+    if not needs_tmu_review(record.is_proposal, record.update_type):
+        return None
+    return record.review_stage or ReviewStage.TMO
+
+
+def _person_name(user):
+    i_user = getattr(user, 'i_user', None)
+    name = f"{getattr(i_user, 'other_names', '') or ''} {getattr(i_user, 'last_name', '') or ''}".strip()
+    return name or getattr(user, 'username', '')
+
+
+def pending_notes(record):
+    rows = (PendingUpdateNote.objects.filter(pending_update=record, is_deleted=False)
+            .select_related('user_created__i_user').order_by('date_created'))
+    return [{'id': str(n.id), 'note': n.note, 'by': _person_name(n.user_created) if n.user_created else '',
+             'at': n.date_created.isoformat()} for n in rows]
+
+
+def guard_task_completion(task_id, failed):
+    if failed:
+        return
+    for record in PendingDataUpdate.objects.filter(task_id=task_id, status=PendingStatus.PENDING,
+                                                   is_proposal=True, is_deleted=False):
+        if review_stage(record) and not (record.json_ext or {}).get(TMU_CLEARED):
+            raise v.CaseValidationError(
+                v.CM_WRONG_REVIEW_STAGE,
+                'Approve this update in Case management > Pending updates: it needs TMO and then TMU approval')
 
 
 # --- Household and member edits made through the individual module -----------------------------
@@ -1442,7 +1526,6 @@ def apply_mobile_proposal(user, action, payload):
     if action == 'reactivate_member':
         return HouseholdCaseService(user).reactivate_member(_approved=True, **payload)
     return {'success': False, 'detail': f'Unknown mobile proposal action {action}'}
-
 
 
 def accounts_awaiting_reverification():
