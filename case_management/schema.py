@@ -25,12 +25,14 @@ from case_management.gql_queries import (
     CaseHouseholdDeactivationGQLType, CaseMemberDeactivationGQLType,
     CasePaymentChangeAuditGQLType, CasePendingDataUpdateGQLType, CasePaymentProviderGQLType,
     CaseChangeOutcomeGQLType,
-    CaseHouseholdWithoutAccountGQLType,
+    CaseHouseholdWithoutAccountGQLType, CasePendingChangeGQLType,
 )
 from case_management.models import (
     FollowUpRemark, FollowUpStatus, HouseholdDeactivation, MemberDeactivation,
     OPEN_FOLLOW_UP_STATUSES, PaymentChangeAudit, PendingDataUpdate, PendingStatus,
 )
+from tasaf_payment.masking import mask_json_fields, mask_number_fields, sees_full_numbers
+from tasks_management.gql_queries import TaskGQLType, TaskHistoryGQLType
 
 
 def _check(user, perms):
@@ -258,6 +260,8 @@ class Query(graphene.ObjectType):
                 is_deleted=False, verification_status=VerificationStatus.FAILED)
         qs = _scope_to_user(qs.select_related('group_beneficiary__group'), info.context.user,
                             ACCOUNT_LOCATION)
+        if kwargs.get('account_number__icontains') and not sees_full_numbers(info.context.user):
+            qs = qs.filter(account_number=kwargs['account_number__icontains'].strip())
 
         if kwargs.get('location_id'):
             qs = qs.filter(group_beneficiary__group__location_id=kwargs['location_id'])
@@ -320,6 +324,12 @@ class Query(graphene.ObjectType):
         if kwargs.get('parent_location'):
             qs = qs.filter(_any_level_location(kwargs['parent_location']))
         return gql_optimizer.query(qs.order_by('-date_created'), info)
+
+
+for _gql_type in (Query, CasePaymentChangeAuditGQLType, CasePendingDataUpdateGQLType, CasePendingChangeGQLType,
+                  TaskGQLType, TaskHistoryGQLType):
+    mask_json_fields(_gql_type)
+mask_number_fields(PaymentAccountCorrectionGQLType)
 
 
 class Mutation(graphene.ObjectType):

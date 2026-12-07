@@ -136,8 +136,13 @@ def fsp_type_of(fsp_name):
 def normalise_payment_fields(account, fields):
     from tasaf_payment import msisdn
     from tasaf_payment.charges import resolve_fsp_code
+    from tasaf_payment.masking import contains_mask, mask
 
     out = dict(fields)
+    if contains_mask(out.get('account_number')):
+        v.require(out['account_number'] == mask(account.account_number), v.CM_MASKED_NUMBER,
+                  'Type the full new account number; the masked number cannot be saved')
+        out.pop('account_number')
     if out.get('fsp_name') and account.fsp_name and \
             resolve_fsp_code(out['fsp_name']) == resolve_fsp_code(account.fsp_name):
         out.pop('fsp_name')
