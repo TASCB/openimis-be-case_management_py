@@ -95,6 +95,13 @@ class WithdrawnListTest(TestCase):
         self.assertEqual(self._list(), [new.id, sent.id, old.id])
         self.assertEqual(self._list(reason='WITHDRAWN'), [new.id, old.id])
 
+    def test_change_of_account_lists_accounts_that_never_failed(self):
+        from tasaf_payment.models import PaymentAccount, VerificationStatus
+        healthy = self.accounts[0]
+        PaymentAccount.objects.filter(id=healthy.id).update(verification_status=VerificationStatus.VERIFIED)
+        self.assertNotIn(healthy.id, self._list())
+        self.assertIn(healthy.id, self._list(reason='ANY'))
+
 
 class PendingChangeShownTest(TestCase):
     def setUp(self):

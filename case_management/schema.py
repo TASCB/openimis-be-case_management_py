@@ -77,7 +77,8 @@ class Query(graphene.ObjectType):
         recipient_name=graphene.String(required=False),
         reason=graphene.String(required=False),
         description="Payment accounts to correct: reason VERIFICATION_FAILED (default), INVALID_MOBILE "
-                    "PROVIDER_MISMATCH or WITHDRAWN (held back by a GePG send). Newest failure first.",
+                    "PROVIDER_MISMATCH or WITHDRAWN (held back by a GePG send). Newest failure first. "
+                    "ANY: every account, for a change of account.",
     )
 
     case_payment_change_audit = OrderedDjangoFilterConnectionField(
@@ -242,7 +243,9 @@ class Query(graphene.ObjectType):
         )
         from tasaf_payment.msisdn import MSISDN_DB_PATTERN
 
-        if kwargs.get('reason') == 'INVALID_MOBILE':
+        if kwargs.get('reason') == 'ANY':
+            qs = PaymentAccount.objects.filter(is_deleted=False)
+        elif kwargs.get('reason') == 'INVALID_MOBILE':
             qs = PaymentAccount.objects.filter(is_deleted=False, fsp_type='MOBILE').exclude(
                 account_number__regex=MSISDN_DB_PATTERN)
         elif kwargs.get('reason') == 'PROVIDER_MISMATCH':
@@ -281,8 +284,10 @@ class Query(graphene.ObjectType):
             content_type=ContentType.objects.get_for_model(PaymentAccount),
             object_id=Cast(OuterRef('pk'), CharField()), update_type=UpdateType.PAYMENT_CHANGE,
             status=PendingStatus.PENDING, is_deleted=False)
-        qs = qs.annotate(failed_on=Subquery(last_failure), waiting_for_approval=Exists(waiting)).order_by(
-            F('failed_on').desc(nulls_last=True), '-date_updated')
+        qs = qs.annotate(failed_on=Subquery(last_failure), waiting_for_approval=Exists(waiting))
+        if kwargs.get('reason') == 'ANY':
+            return gql_optimizer.query(qs.order_by('group_beneficiary__group__code', 'id'), info)
+        qs = qs.order_by(F('failed_on').desc(nulls_last=True), '-date_updated')
         return gql_optimizer.query(qs, info)
 
     def resolve_case_payment_change_audit(self, info, **kwargs):

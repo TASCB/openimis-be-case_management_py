@@ -75,7 +75,8 @@ DEFAULT_CONFIG = {
     'data_update_severity': DEFAULT_DATA_UPDATE_SEVERITY,
 
     'pending_update_tmu_review': True,
-    'pending_update_tmu_review_types': ['HOUSEHOLD_UPDATE', 'MEMBER_UPDATE', 'REPRESENTATIVE_CHANGE', 'DEACTIVATION'],
+    'pending_update_tmu_review_types': ['HOUSEHOLD_UPDATE', 'MEMBER_UPDATE', 'REPRESENTATIVE_CHANGE', 'DEACTIVATION',
+                                        'PAYMENT_CHANGE'],
 
     'seed_rights': True,
 }

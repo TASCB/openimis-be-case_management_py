@@ -63,9 +63,35 @@ class TmuReviewDbTest(TestCase):
     def test_registry_edit_starts_at_tmo(self):
         self.assertEqual(self.propose().review_stage, ReviewStage.TMO)
 
-    def test_payment_change_keeps_a_single_review(self):
+    def test_payment_change_also_needs_tmo_then_tmu(self):
         record = self.propose(update_type=UpdateType.PAYMENT_CHANGE)
-        self.assertIsNone(record.review_stage)
+        self.assertEqual(record.review_stage, ReviewStage.TMO)
+
+    def test_change_of_account_is_applied_only_after_tmu(self):
+        from tasaf_payment.models import PaymentAccount
+        from tasaf_payment.services import account_payment_in_flight
+        account = next((a for a in PaymentAccount.objects.filter(
+            is_deleted=False, fsp_type='BANK', group_beneficiary__group__location__parent__parent__name='Monduli')
+            if not account_payment_in_flight(a.id)), None)
+        if account is None:
+            self.skipTest('needs a Monduli bank account with no payment in flight')
+        _give_rights(self.maker, 'PAA Facilitator', [290203])
+        before = account.account_number
+        result = services.PaymentChangeService(self.maker).update_details(
+            account.id, {'account_number': '99887766554433'}, reason_code='BENEFICIARY_REQUEST',
+            reason_text='Beneficiary opened a new account')
+        self.assertTrue(result['success'], result)
+        record = PendingDataUpdate.objects.get(group=account.group_beneficiary.group,
+                                               update_type=UpdateType.PAYMENT_CHANGE, status=PendingStatus.PENDING)
+        self.assertEqual(record.review_stage, ReviewStage.TMO)
+        services.PendingUpdateService(self.tmo).decide(record.id, True, note='seen the letter')
+        account.refresh_from_db()
+        record.refresh_from_db()
+        self.assertEqual((record.review_stage, account.account_number), (ReviewStage.TMU, before))
+        result = services.PendingUpdateService(self.tmu).decide(record.id, True)
+        self.assertTrue(result['success'], result)
+        account.refresh_from_db()
+        self.assertEqual(account.account_number, '99887766554433')
 
     def test_tmo_approval_waits_for_tmu_and_changes_nothing(self):
         record = self.propose()
