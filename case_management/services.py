@@ -294,6 +294,8 @@ class PaymentChangeService:
                 account.verification_status = VerificationStatus.PENDING
                 if not _fixing_unapplied(account):
                     account.pre_audit_status = PreAuditStatus.PENDING
+            if (changed.get('is_primary') or {}).get('after'):
+                self._clear_other_primaries(account, reason_code, channel)
             account.save(user=self.user)
 
             audit = PaymentChangeAudit(
@@ -398,6 +400,22 @@ class PaymentChangeService:
                     severity=Severity.WARNING, channel=channel,
                     summary={'change_type': str(ChangeType.ACCOUNT_ADDED), 'fields': sorted(changed)})
         return output_result_success({'id': str(account.id), 'audit_id': str(audit.id)})
+
+    def _clear_other_primaries(self, account, reason_code, channel):
+        """One primary per household: making this account primary clears the other one, with its own audit row."""
+        from tasaf_payment.models import PaymentAccount
+        others = PaymentAccount.objects.filter(group_id=account.household_id(), is_primary=True,
+                                               is_deleted=False).exclude(id=account.id)
+        for other in others:
+            other.is_primary = False
+            other.save(user=self.user)
+            PaymentChangeAudit(
+                payment_account=other, group_beneficiary_id=other.group_beneficiary_id,
+                change_type=ChangeType.PRIMARY_FLAG, is_material=False,
+                changed_fields={'is_primary': {'before': True, 'after': False}},
+                reason_code=reason_code, reason_text='Another account of the household was made primary',
+                channel=channel,
+            ).save(user=self.user)
 
     def _resolve_payment_failures(self, account, audit):
         from case_management.models import OPEN_FOLLOW_UP_STATUSES

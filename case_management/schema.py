@@ -217,7 +217,7 @@ class Query(graphene.ObjectType):
         from tasaf_payment.models import PaymentAccount
         from case_management.models import UpdateType
 
-        accounts = PaymentAccount.objects.filter(group_beneficiary=OuterRef('pk'), is_deleted=False)
+        accounts = PaymentAccount.objects.filter(group_id=OuterRef('group_id'), is_deleted=False)
         waiting = PendingDataUpdate.objects.filter(
             group_id=OuterRef('group_id'), update_type=UpdateType.PAYMENT_CHANGE,
             status=PendingStatus.PENDING, is_deleted=False)
