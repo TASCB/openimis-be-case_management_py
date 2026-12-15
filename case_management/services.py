@@ -1125,9 +1125,9 @@ class PendingUpdateService:
         stage = review_stage(record)
         if stage == ReviewStage.TMU:
             v.require(self.user.has_perms(CaseManagementConfig.gql_pending_update_tmu_decide_perms),
-                      v.CM_WRONG_REVIEW_STAGE, 'This update is waiting for TMU review')
+                      v.CM_WRONG_REVIEW_STAGE, 'This update is waiting for the PCT Officer (HQ)')
             v.require((record.summary or {}).get(TMO_DECISION, {}).get('by') != str(self.user.id),
-                      v.CM_SELF_APPROVAL, 'The TMO who approved this update cannot also give the TMU approval')
+                      v.CM_SELF_APPROVAL, 'The TMO who approved this update cannot also give the HQ approval')
             if approve:
                 record.json_ext = {**(record.json_ext or {}), TMU_CLEARED: True}
                 record.save(user=self.user)
@@ -1284,7 +1284,7 @@ def guard_task_completion(task_id, failed):
         if review_stage(record) and not (record.json_ext or {}).get(TMU_CLEARED):
             raise v.CaseValidationError(
                 v.CM_WRONG_REVIEW_STAGE,
-                'Approve this update in Case management > Pending updates: it needs TMO and then TMU approval')
+                'Approve this update in Case management > Pending updates: it needs TMO and then PCT Officer (HQ) approval')
 
 
 # --- Household and member edits made through the individual module -----------------------------
