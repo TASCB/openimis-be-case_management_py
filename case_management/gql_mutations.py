@@ -299,7 +299,7 @@ class UpdateHouseholdRepresentativeMutation(BaseMutation):
 
     @classmethod
     def _validate_mutation(cls, user, **data):
-        _require(user, CaseManagementConfig.gql_payment_change_update_perms)
+        _require(user, CaseManagementConfig.gql_member_add_perms)
 
     @classmethod
     def _mutate(cls, user, **data):

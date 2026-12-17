@@ -41,7 +41,8 @@ DEFAULT_CONFIG = {
     'gql_account_correction_search_perms': ['290205'],
     'gql_payment_change_update_perms': ['290203'],
     'gql_payment_phone_update_perms': ['290204'],
-    'gql_member_add_perms': ['290203'],
+    # Add a member or change the representative: separate from account corrections (290203).
+    'gql_member_add_perms': ['290206'],
     # Deactivation
     'gql_deactivation_search_perms': ['290301'],
     'gql_deactivation_create_perms': ['290302'],
@@ -83,7 +84,7 @@ DEFAULT_CONFIG = {
 
 ALL_RIGHTS = [
     290101, 290102,
-    290201, 290203, 290204,
+    290201, 290203, 290204, 290206,
     290301, 290302, 290303,
     290401, 290402, 290403,
     290501, 290502, 290503, 290504,
