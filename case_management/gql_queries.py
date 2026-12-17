@@ -134,6 +134,7 @@ class CasePendingDataUpdateGQLType(DjangoObjectType):
         description="Before/after of the changed fields, from the task (proposed) or history (applied).")
     notes = graphene.JSONString(description="Reviewers' notes, oldest first: [{id, note, by, at}].")
     tmo_decision = graphene.JSONString(description="The TMO approval a TMU-stage edit carries: {by_name, at, note}.")
+    account_check = graphene.JSONString()
 
     class Meta:
         model = PendingDataUpdate
@@ -174,6 +175,11 @@ class CasePendingDataUpdateGQLType(DjangoObjectType):
         from case_management.services import TMO_DECISION
         decision = (root.summary or {}).get(TMO_DECISION)
         return {k: decision.get(k) for k in ('by_name', 'at', 'note')} if decision else None
+
+    def resolve_account_check(root, info):
+        # Name check of the proposed account, started by the TMO's approval (tasaf_payment).
+        check = (root.summary or {}).get('account_check')
+        return {k: check.get(k) for k in ('result', 'reason', 'provider_name', 'applied')} if check else None
 
 
 class VerificationAttemptGQLType(graphene.ObjectType):
