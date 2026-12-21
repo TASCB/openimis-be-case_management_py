@@ -76,6 +76,8 @@ class TmuReviewDbTest(TestCase):
         if account is None:
             self.skipTest('needs a Monduli bank account with no payment in flight')
         _give_rights(self.maker, 'PAA Facilitator', [290203])
+        _give_rights(self.tmu, 'E-Payment Officer (test)', [290505])
+        cache.clear()
         before = account.account_number
         result = services.PaymentChangeService(self.maker).update_details(
             account.id, {'account_number': '99887766554433'}, reason_code='BENEFICIARY_REQUEST',
@@ -126,6 +128,35 @@ class TmuReviewDbTest(TestCase):
         self.decide(self.tmo, record)
         result, apply = self.decide(self.tmo, record)
         self.assertEqual(result.get('code'), v.CM_SELF_APPROVAL)
+        apply.assert_not_called()
+
+    def test_hq_approval_goes_to_the_e_payment_officer_for_account_changes_only(self):
+        record = self.propose(update_type=UpdateType.PAYMENT_CHANGE)
+        self.decide(self.tmo, record)
+        self.assertEqual(services.waiting_for(record), services.E_PAYMENT_OFFICER)
+        result, apply = self.decide(self.tmu, record)
+        self.assertEqual(result.get('code'), v.CM_WRONG_REVIEW_STAGE)
+        apply.assert_not_called()
+        _give_rights(self.tmu, 'E-Payment Officer (test)', [290505])
+        cache.clear()
+        result, apply = self.decide(self.tmu, record)
+        self.assertTrue(result['success'], result)
+        self.assertEqual(record.status, PendingStatus.APPROVED)
+
+    def test_the_e_payment_officer_cannot_give_the_hq_approval_of_household_changes(self):
+        epo = _user('tz_maker')
+        if not epo:
+            self.skipTest('needs tz_maker')
+        _give_rights(epo, 'E-Payment Officer (test)', [290501, 290505])
+        from location.models import UserDistrict
+        UserDistrict.objects.get_or_create(user=epo.i_user, location=self.group.location.parent.parent,
+                                           validity_to=None, defaults={'audit_user_id': 1})
+        cache.clear()
+        record = self.propose()
+        self.decide(self.tmo, record)
+        self.assertEqual(services.waiting_for(record), services.PCT_OFFICER)
+        result, apply = self.decide(epo, record)
+        self.assertEqual(result.get('code'), v.CM_WRONG_REVIEW_STAGE)
         apply.assert_not_called()
 
     def test_tmo_rejection_ends_it(self):

@@ -134,6 +134,7 @@ class CasePendingDataUpdateGQLType(DjangoObjectType):
         description="Before/after of the changed fields, from the task (proposed) or history (applied).")
     notes = graphene.JSONString(description="Reviewers' notes, oldest first: [{id, note, by, at}].")
     tmo_decision = graphene.JSONString(description="The TMO approval a TMU-stage edit carries: {by_name, at, note}.")
+    waiting_for = graphene.String(description="Who decides next: TMO, PCT_OFFICER or E_PAYMENT_OFFICER.")
     account_check = graphene.JSONString()
 
     class Meta:
@@ -166,6 +167,10 @@ class CasePendingDataUpdateGQLType(DjangoObjectType):
     def resolve_changes(root, info):
         from case_management.services import pending_changes
         return pending_changes(root)
+
+    def resolve_waiting_for(root, info):
+        from case_management.services import waiting_for
+        return waiting_for(root)
 
     def resolve_notes(root, info):
         from case_management.services import pending_notes

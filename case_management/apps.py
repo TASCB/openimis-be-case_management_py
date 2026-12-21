@@ -55,6 +55,9 @@ DEFAULT_CONFIG = {
     'gql_pending_update_search_perms': ['290501'],
     'gql_pending_update_decide_perms': ['290502'],
     'gql_pending_update_tmu_decide_perms': ['290503'],
+    # HQ approval of these types belongs to the E-Payment Officer instead of the PCT Officer.
+    'gql_pending_update_payment_decide_perms': ['290505'],
+    'pending_update_payment_hq_types': ['PAYMENT_CHANGE'],
     'gql_pending_update_note_perms': ['290504'],
     # Holders of any of these who cannot decide see only their own pending updates.
     'pending_update_submitter_perms': ['290203', '290204', '290206', '290302', '290303'],
@@ -91,7 +94,7 @@ ALL_RIGHTS = [
     290201, 290203, 290204, 290206,
     290301, 290302, 290303,
     290401, 290402, 290403,
-    290501, 290502, 290503, 290504,
+    290501, 290502, 290503, 290504, 290505,
     290601,
 ]
 
@@ -120,6 +123,8 @@ class CaseManagementConfig(AppConfig):
     gql_followup_update_perms = []
     gql_pending_update_search_perms = []
     gql_pending_update_tmu_decide_perms = []
+    gql_pending_update_payment_decide_perms = []
+    pending_update_payment_hq_types = []
     gql_pending_update_note_perms = []
     pending_update_submitter_perms = []
     gql_case_reports_perms = []

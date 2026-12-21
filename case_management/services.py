@@ -1124,8 +1124,8 @@ class PendingUpdateService:
 
         stage = review_stage(record)
         if stage == ReviewStage.TMU:
-            v.require(self.user.has_perms(CaseManagementConfig.gql_pending_update_tmu_decide_perms),
-                      v.CM_WRONG_REVIEW_STAGE, 'This update is waiting for the PCT Officer (HQ)')
+            v.require(self.user.has_perms(hq_decide_perms(record.update_type)), v.CM_WRONG_REVIEW_STAGE,
+                      f'This update is waiting for the {HQ_NAMES[hq_approver(record.update_type)]}')
             v.require((record.summary or {}).get(TMO_DECISION, {}).get('by') != str(self.user.id),
                       v.CM_SELF_APPROVAL, 'The TMO who approved this update cannot also give the HQ approval')
             if approve:
@@ -1257,6 +1257,30 @@ def needs_tmu_review(is_proposal, update_type):
                 and update_type in (CaseManagementConfig.pending_update_tmu_review_types or ()))
 
 
+PCT_OFFICER, E_PAYMENT_OFFICER = 'PCT_OFFICER', 'E_PAYMENT_OFFICER'
+HQ_NAMES = {PCT_OFFICER: 'PCT Officer (HQ)', E_PAYMENT_OFFICER: 'E-Payment Officer (HQ)'}
+
+
+def hq_approver(update_type):
+    if update_type in (CaseManagementConfig.pending_update_payment_hq_types or ()):
+        return E_PAYMENT_OFFICER
+    return PCT_OFFICER
+
+
+def hq_decide_perms(update_type):
+    if hq_approver(update_type) == E_PAYMENT_OFFICER:
+        return CaseManagementConfig.gql_pending_update_payment_decide_perms
+    return CaseManagementConfig.gql_pending_update_tmu_decide_perms
+
+
+def waiting_for(record):
+    """Who decides next: TMO, PCT_OFFICER, E_PAYMENT_OFFICER, or None when nothing waits."""
+    if record.status != PendingStatus.PENDING:
+        return None
+    stage = review_stage(record)
+    return hq_approver(record.update_type) if stage == ReviewStage.TMU else 'TMO'
+
+
 def review_stage(record):
     if not needs_tmu_review(record.is_proposal, record.update_type):
         return None
@@ -1284,7 +1308,7 @@ def guard_task_completion(task_id, failed):
         if review_stage(record) and not (record.json_ext or {}).get(TMU_CLEARED):
             raise v.CaseValidationError(
                 v.CM_WRONG_REVIEW_STAGE,
-                'Approve this update in Case management > Pending updates: it needs TMO and then PCT Officer (HQ) approval')
+                'Approve this update in Case management > Pending updates: it needs TMO and then HQ approval')
 
 
 # --- Household and member edits made through the individual module -----------------------------

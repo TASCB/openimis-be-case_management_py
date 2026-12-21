@@ -383,10 +383,11 @@ class DecidePendingUpdateMutation(BaseMutation):
 
     @classmethod
     def _validate_mutation(cls, user, **data):
-        try:
-            _require(user, CaseManagementConfig.gql_pending_update_decide_perms)
-        except PermissionDenied:
-            _require(user, CaseManagementConfig.gql_pending_update_tmu_decide_perms)
+        cfg = CaseManagementConfig
+        if not any(user and user.id and user.has_perms(perms) for perms in (
+                cfg.gql_pending_update_decide_perms, cfg.gql_pending_update_tmu_decide_perms,
+                cfg.gql_pending_update_payment_decide_perms)):
+            raise PermissionDenied(_("unauthorized"))
 
     @classmethod
     def _mutate(cls, user, **data):

@@ -31,7 +31,8 @@ def sees_own_submissions_only(user):
         return any(user.has_perms([p]) for p in perms)
 
     return (has_any(cfg.pending_update_submitter_perms)
-            and not has_any(cfg.gql_pending_update_decide_perms + cfg.gql_pending_update_tmu_decide_perms))
+            and not has_any(cfg.gql_pending_update_decide_perms + cfg.gql_pending_update_tmu_decide_perms
+                            + cfg.gql_pending_update_payment_decide_perms))
 
 
 class ChangeType(models.TextChoices):
