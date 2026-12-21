@@ -3,7 +3,7 @@ import datetime
 import uuid
 
 from django.db.models import (
-    BooleanField, CharField, Count, DateField, DateTimeField, Exists, F, IntegerField, OuterRef, Q, Subquery, Value,
+    BooleanField, CharField, Count, DateField, DateTimeField, Exists, F, OuterRef, Q, Subquery, Value,
 )
 from django.db.models.functions import Cast, Concat
 
@@ -129,14 +129,37 @@ def _versions(records):
     return versions
 
 
-def _changes_text(user, record, versions):
+HIDDEN_FIELDS = {'json_ext.location_str', 'json_ext.location_name', 'json_ext.location_code'}
+
+
+def _changes(user, record, versions):
     from case_management.services import pending_changes
     from tasaf_payment.masking import json_for
     changes = json_for(user, pending_changes(record, versions) or {})
     if not changes:
-        return ', '.join((record.summary or {}).get('fields') or [])
-    return '; '.join(f"{k}: {(v or {}).get('before') or ''} → {(v or {}).get('after') or ''}"
-                     for k, v in changes.items())
+        return [{'field': name, 'before': None, 'after': None} for name in (record.summary or {}).get('fields') or []]
+    return [{'field': k, 'before': (v or {}).get('before'), 'after': (v or {}).get('after')}
+            for k, v in changes.items() if k not in HIDDEN_FIELDS]
+
+
+def _place_names(changes_lists):
+    """Village names for location ids in the changes, one query for the page."""
+    from location.models import Location
+    ids = {c[side] for changes in changes_lists for c in changes if c['field'].endswith('location_id')
+           for side in ('before', 'after') if isinstance(c[side], int) or str(c[side] or '').isdigit()}
+    names = dict(Location.objects.filter(id__in={int(i) for i in ids}).values_list('id', 'name')) if ids else {}
+    for changes in changes_lists:
+        for c in changes:
+            if c['field'].endswith('location_id'):
+                for side in ('before', 'after'):
+                    if str(c[side] or '').isdigit():
+                        c[side] = names.get(int(c[side]), c[side])
+    return changes_lists
+
+
+def _changes_text(changes):
+    return '; '.join(f"{c['field']}: {c['before'] if c['before'] is not None else ''} → "
+                     f"{c['after'] if c['after'] is not None else ''}" for c in changes)
 
 
 def _updates(user, f):
@@ -170,8 +193,9 @@ def _data_updates(user, f):
             .values_list('id', 'first_name', 'last_name')}
         deciders = _names((r.summary or {}).get('decided_by') for r in records)
         versions = _versions(records)
+        changes = _place_names([_changes(user, r, versions) for r in records])
         rows = []
-        for r in records:
+        for r, change in zip(records, changes):
             s = r.summary or {}
             tmo = s.get('tmo_decision') or {}
             member_id = uuid.UUID(r.object_id) if r.update_type == UpdateType.MEMBER_UPDATE else None
@@ -183,7 +207,8 @@ def _data_updates(user, f):
                 'hhid': r.group.code if r.group else None,
                 'member': members.get(member_id) or None,
                 'type': r.update_type,
-                'changes': _changes_text(user, r, versions),
+                'changes': change,
+                'changes_text': _changes_text(change),
                 'reason': s.get('reason_code'),
                 'channel': r.channel,
                 'submitted_by': r.submitted_by.username if r.submitted_by else None,
@@ -194,6 +219,9 @@ def _data_updates(user, f):
                 'status': r.status,
                 'stage': r.review_stage,
                 'resolved': _iso(r.resolved_at),
+                'decision': r.status,
+                'tmo_by': tmo.get('by_name'),
+                'tmo_at': tmo.get('at'),
                 '_id': str(r.id),
                 '_group': str(r.group_id) if r.group_id else None,
             })
@@ -228,14 +256,15 @@ def _account_changes(user, f):
 
     def row(r):
         fields = json_for(user, r['changed_fields'] or {})
-        changes = '; '.join(
-            f"{k}: {(v or {}).get('before', '')} → {(v or {}).get('after', '')}" if isinstance(v, dict) else k
-            for k, v in (fields.items() if isinstance(fields, dict) else []))
+        changes = [{'field': k, 'before': (v or {}).get('before') if isinstance(v, dict) else None,
+                    'after': (v or {}).get('after') if isinstance(v, dict) else None}
+                   for k, v in (fields.items() if isinstance(fields, dict) else [])]
         return {'at': _iso(r['date_created']),
                 'district': r['group_beneficiary__group__location__parent__parent__name'],
                 'hhid': r['group_beneficiary__group__code'], 'change': r['change_type'], 'material': r['is_material'],
-                'reason': ' — '.join(x for x in (r['reason_code'], r['reason_text']) if x),
-                'channel': r['channel'], 'fields': changes, 'user': r['user_created__username'],
+                'reason': r['reason_code'], 'reason_text': r['reason_text'],
+                'channel': r['channel'], 'fields': changes, 'fields_text': _changes_text(changes),
+                'user': r['user_created__username'],
                 '_group': str(r['group_beneficiary__group_id']) if r['group_beneficiary__group_id'] else None}
     return qs, lambda records: [row(r) for r in records]
 
@@ -282,7 +311,8 @@ def _exits(user, f):
                 'member': r['member'], 'level': r['level'], 'mode': r['mode_'], 'reason': r['reason'],
                 'date_of_death': _iso(r['death']), 'was_representative': r['representative'],
                 'recorded_by': r['recorded_by'], 'reactivated_at': _iso(r['reactivated']),
-                'reactivated_by': r['reactivated_name'], '_group': r['group_ref']}
+                'reactivated_by': r['reactivated_name'], 'exit': r['level'], 'reactivated': _iso(r['reactivated']),
+                '_group': r['group_ref']}
     return qs, lambda records: [row(r) for r in records]
 
 
@@ -292,9 +322,10 @@ def _before_payment(user, f):
     from tasaf_payment.models import PaylistItem
     if not f['payment_cycle']:
         raise CaseReportError('case_management.report.window_required')
-    items = PaylistItem.objects.filter(
+    window_items = PaylistItem.objects.filter(
         is_deleted=False, paylist__is_deleted=False, paylist__payment_cycle_id=f['payment_cycle'],
-        paylist__generated_at__isnull=False, payment_account__group_beneficiary__group=OuterRef('group'))
+        paylist__generated_at__isnull=False)
+    items = window_items.filter(payment_account__group=OuterRef('group'))
     window = datetime.timedelta(days=f['days'])
     approved_shortly_before = Q(status=PendingStatus.APPROVED) & Exists(items.filter(
         paylist__generated_at__gte=OuterRef('resolved_at'),
@@ -305,13 +336,9 @@ def _before_payment(user, f):
         paylist__generated_at__gte=OuterRef('date_created'), paylist__generated_at__lt=OuterRef('resolved_at')))
     first = items.order_by('paylist__generated_at')
     qs = (_updates(user, {**f, 'date_from': None, 'date_to': None})
+          .filter(group_id__in=window_items.values('payment_account__group_id'))
           .filter(approved_shortly_before | still_pending | pending_then)
-          .annotate(generated=Subquery(first.values('paylist__generated_at')[:1], output_field=DateTimeField()),
-                    amount=Subquery(first.values('amount')[:1]),
-                    item_status=Subquery(first.values('status')[:1]),
-                    verification=Subquery(first.values('payment_account__verification_status')[:1],
-                                          output_field=IntegerField()),
-                    pre_audit=Subquery(first.values('payment_account__pre_audit_status')[:1]))
+          .annotate(generated=Subquery(first.values('paylist__generated_at')[:1], output_field=DateTimeField()))
           .select_related('task', 'group', 'location__parent__parent', 'submitted_by')
           .prefetch_related('target')
           .order_by('generated', '-resolved_at', '-id'))
@@ -319,9 +346,17 @@ def _before_payment(user, f):
     def finish(records):
         deciders = _names((r.summary or {}).get('decided_by') for r in records)
         versions = _versions(records)
+        changes = _place_names([_changes(user, r, versions) for r in records])
+        paid = {}
+        for item in (window_items.filter(payment_account__group_id__in={r.group_id for r in records})
+                     .order_by('-paylist__generated_at')
+                     .values('payment_account__group_id', 'amount', 'status', 'payment_account__verification_status',
+                             'payment_account__pre_audit_status')):
+            paid[item['payment_account__group_id']] = item
         rows = []
-        for r in records:
+        for r, change in zip(records, changes):
             s = r.summary or {}
+            item = paid.get(r.group_id, {})
             before_list = r.status == PendingStatus.APPROVED and r.resolved_at and r.generated \
                 and r.resolved_at <= r.generated
             rows.append({
@@ -329,7 +364,8 @@ def _before_payment(user, f):
                 'district': r.location.parent.parent.name if r.location and r.location.parent
                 and r.location.parent.parent else None,
                 'type': r.update_type,
-                'changes': _changes_text(user, r, versions),
+                'changes': change,
+                'changes_text': _changes_text(change),
                 'submitted_by': r.submitted_by.username if r.submitted_by else None,
                 'decided_by': deciders.get(s.get('decided_by')),
                 'status': r.status,
@@ -337,10 +373,12 @@ def _before_payment(user, f):
                 'flag': 'APPROVED_BEFORE_LIST' if before_list else 'PENDING_AT_LIST',
                 'days_before': (r.generated - r.resolved_at).days if before_list else None,
                 'generated': _iso(r.generated),
-                'amount': float(r.amount) if r.amount is not None else None,
-                'item_status': r.item_status,
-                'verification': r.verification,
-                'pre_audit': r.pre_audit,
+                'amount': float(item['amount']) if item.get('amount') is not None else None,
+                'item_status': item.get('status'),
+                'verification': item.get('payment_account__verification_status'),
+                'pre_audit': item.get('payment_account__pre_audit_status'),
+                'decision': r.status,
+                'account': item.get('payment_account__verification_status'),
                 '_id': str(r.id),
                 '_group': str(r.group_id) if r.group_id else None,
             })
@@ -365,12 +403,13 @@ def _by_district(user, f):
         grouped = qs.values(key=F(f'{path}__uuid'), name=F(f'{path}__name'), code=F(f'{path}__code'))
         return {r['key']: r for r in grouped.annotate(**aggregates).order_by()}
 
-    updates = counts(_updates(user, current), district, submitted=Count('id'),
-                     approved=Count('id', filter=Q(status=PendingStatus.APPROVED)),
-                     rejected=Count('id', filter=Q(status=PendingStatus.REJECTED)),
-                     pending=Count('id', filter=Q(status=PendingStatus.PENDING)),
-                     pending_long=Count('id', filter=Q(status=PendingStatus.PENDING, date_created__lt=stale)))
-    before = counts(_updates(user, previous), district, submitted=Count('id'))
+    now = Q(date_created__date__gte=date_from)
+    updates = counts(_updates(user, {**f, 'date_from': previous['date_from'], 'date_to': date_to}), district,
+                     submitted=Count('id', filter=now), was=Count('id', filter=~now),
+                     approved=Count('id', filter=now & Q(status=PendingStatus.APPROVED)),
+                     rejected=Count('id', filter=now & Q(status=PendingStatus.REJECTED)),
+                     pending=Count('id', filter=now & Q(status=PendingStatus.PENDING)),
+                     pending_long=Count('id', filter=now & Q(status=PendingStatus.PENDING, date_created__lt=stale)))
     accounts = PaymentChangeAudit.get_queryset(PaymentChangeAudit.objects.filter(is_deleted=False), user)
     accounts = counts(_district(_dates(accounts, 'date_created', current), 'group_beneficiary__group__location', f),
                       'group_beneficiary__group__location__parent__parent', n=Count('id'))
@@ -386,46 +425,60 @@ def _by_district(user, f):
             continue
         u = updates.get(key, {})
         source = u or accounts.get(key) or exits.get(key)
-        was = before.get(key, {}).get('submitted', 0)
-        now = u.get('submitted', 0)
-        rows.append({'district': source['name'], 'submitted': now, 'approved': u.get('approved', 0),
+        was = u.get('was', 0)
+        submitted = u.get('submitted', 0)
+        if not (submitted or accounts.get(key) or exits.get(key)):
+            continue
+        rows.append({'district': source['name'], 'updates': submitted, 'approved': u.get('approved', 0),
                      'rejected': u.get('rejected', 0), 'pending': u.get('pending', 0),
                      'pending_over_14_days': u.get('pending_long', 0),
                      'account_changes': accounts.get(key, {}).get('n', 0), 'exits': exits.get(key, {}).get('n', 0),
-                     'change_vs_previous': round((now - was) * 100 / was) if was else None,
+                     'change_vs_previous': round((submitted - was) * 100 / was) if was else None,
                      '_district': str(key), '_code': source.get('code'),
                      '_from': date_from.isoformat(), '_to': date_to.isoformat()})
-    rows.sort(key=lambda r: (-r['submitted'], r['district'] or ''))
+    rows.sort(key=lambda r: (-r['updates'], r['district'] or ''))
     return rows, list
 
 
 REPORTS = {
-    'dataUpdates': (_data_updates, ['submitted', 'district', 'village', 'hhid', 'member', 'type', 'changes', 'reason',
-                                    'channel', 'submitted_by', 'tmo_decision', 'decided_by', 'decision_note',
-                                    'status', 'stage', 'resolved'],
-                    {'types', 'statuses', 'channels', 'stages', 'material'}),
-    'accountChanges': (_account_changes, ['at', 'district', 'hhid', 'change', 'material', 'reason', 'channel',
-                                          'fields', 'user'],
-                       {'changeTypes', 'channels', 'material'}),
-    'exits': (_exits, ['effective', 'district', 'hhid', 'member', 'level', 'mode', 'reason', 'date_of_death',
-                       'was_representative', 'recorded_by', 'reactivated_at', 'reactivated_by'],
-              {'levels', 'modes', 'stillInactive'}),
-    'beforePayment': (_before_payment, ['hhid', 'district', 'type', 'changes', 'submitted_by', 'decided_by', 'status',
-                                        'resolved', 'flag', 'days_before', 'generated', 'amount', 'item_status',
-                                        'verification', 'pre_audit'],
-                      {'paymentCycle', 'days', 'types'}),
-    'byDistrict': (_by_district, ['district', 'submitted', 'approved', 'rejected', 'pending', 'pending_over_14_days',
-                                  'account_changes', 'exits', 'change_vs_previous'],
-                   set()),
+    'dataUpdates': (
+        _data_updates,
+        ['submitted', 'district', 'hhid', 'type', 'changes', 'reason', 'submitted_by', 'decision', 'channel'],
+        {'types', 'statuses', 'channels', 'stages', 'material'},
+        ['submitted', 'district', 'village', 'hhid', 'member', 'type', 'changes_text', 'reason', 'channel',
+         'submitted_by', 'tmo_decision', 'decided_by', 'decision_note', 'status', 'stage', 'resolved']),
+    'accountChanges': (
+        _account_changes,
+        ['at', 'district', 'hhid', 'change', 'material', 'reason', 'channel', 'fields', 'user'],
+        {'changeTypes', 'channels', 'material'},
+        ['at', 'district', 'hhid', 'change', 'material', 'reason', 'reason_text', 'channel', 'fields_text', 'user']),
+    'exits': (
+        _exits,
+        ['effective', 'district', 'hhid', 'member', 'exit', 'reason', 'date_of_death', 'recorded_by', 'reactivated'],
+        {'levels', 'modes', 'stillInactive'},
+        ['effective', 'district', 'hhid', 'member', 'level', 'mode', 'reason', 'date_of_death', 'was_representative',
+         'recorded_by', 'reactivated_at', 'reactivated_by']),
+    'beforePayment': (
+        _before_payment,
+        ['hhid', 'district', 'type', 'changes', 'decision', 'flag', 'generated', 'amount', 'account'],
+        {'paymentCycle', 'days', 'types'},
+        ['hhid', 'district', 'type', 'changes_text', 'submitted_by', 'decided_by', 'status', 'resolved', 'flag',
+         'days_before', 'generated', 'amount', 'item_status', 'verification', 'pre_audit']),
+    'byDistrict': (
+        _by_district,
+        ['district', 'updates', 'approved', 'rejected', 'pending', 'pending_over_14_days', 'account_changes', 'exits',
+         'change_vs_previous'],
+        set(),
+        None),
 }
 
 
-def _query(user, kind, filters):
+def _query(user, kind, filters, export=False):
     if kind not in REPORTS:
         raise CaseReportError('case_management.report.unknown')
-    build, columns, _keys = REPORTS[kind]
+    build, columns, _keys, export_columns = REPORTS[kind]
     rows, finish = build(user, _filters(kind, filters))
-    return rows, finish, columns
+    return rows, finish, (export_columns or columns) if export else columns
 
 
 def report_page(user, kind, filters=None, page=0, page_size=25):
@@ -436,7 +489,7 @@ def report_page(user, kind, filters=None, page=0, page_size=25):
 
 def report_csv(user, kind, filters=None):
     from tasaf_payment.audit_reports import csv_text, export_limit
-    rows, finish, columns = _query(user, kind, filters)
+    rows, finish, columns = _query(user, kind, filters, export=True)
     limit, out = export_limit(), []
     for start in range(0, limit, EXPORT_CHUNK):
         chunk = list(rows[start:min(start + EXPORT_CHUNK, limit)])

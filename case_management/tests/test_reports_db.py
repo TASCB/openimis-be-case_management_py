@@ -41,7 +41,7 @@ class CaseReportsDbTest(TestCase):
 
     def test_every_report_pages_with_its_columns(self):
         item = self._window()
-        for kind, (_, columns, _keys) in REPORTS.items():
+        for kind, (_, columns, _keys, _export) in REPORTS.items():
             filters = {'paymentCycle': str(item.paylist.payment_cycle_id)} if kind == 'beforePayment' else {}
             page = report_page(self.user, kind, filters, page_size=3)
             self.assertEqual(page['columns'], columns, kind)
@@ -70,15 +70,15 @@ class CaseReportsDbTest(TestCase):
         with mock.patch('tasaf_payment.masking.sees_full_numbers', return_value=False):
             rows = report_page(self.user, 'dataUpdates', {'types': ['PAYMENT_CHANGE']}, page_size=100)['rows']
             text = report_csv(self.user, 'accountChanges', {'changeTypes': ['ACCOUNT_NUMBER']})
-        numbered = [r['changes'] for r in rows if 'account_number:' in (r['changes'] or '')]
-        if not numbered:
+        numbers = [c[side] for r in rows for c in r['changes'] if c['field'] == 'account_number'
+                   for side in ('before', 'after') if c[side]]
+        if not numbers:
             self.skipTest('no account-number update on this database')
-        for changes in numbered:
-            part = changes.split('account_number:')[1].split(';')[0]
-            self.assertTrue(all(contains_mask(v.strip()) for v in part.split('→') if v.strip()), changes)
+        self.assertTrue(all(contains_mask(str(n)) for n in numbers), numbers)
         for row in list(csv.DictReader(io.StringIO(text))):
-            part = row['fields'].split('account_number:')[1].split(';')[0] if 'account_number:' in row['fields'] else ''
-            self.assertTrue(all(contains_mask(v.strip()) for v in part.split('→') if v.strip()), row['fields'])
+            part = row['fields_text'].split('account_number:')[1].split(';')[0] \
+                if 'account_number:' in row['fields_text'] else ''
+            self.assertTrue(all(contains_mask(v.strip()) for v in part.split('→') if v.strip()), row['fields_text'])
 
     def test_district_counts_match_the_updates_list(self):
         filters = {'dateFrom': '2020-01-01', 'dateTo': datetime.date.today().isoformat()}
@@ -86,10 +86,10 @@ class CaseReportsDbTest(TestCase):
         total = report_page(self.user, 'dataUpdates', filters)['total']
         located = PendingDataUpdate.objects.filter(is_deleted=False, location__isnull=True,
                                                    date_created__date__gte='2020-01-01').count()
-        self.assertEqual(sum(r['submitted'] for r in districts) + located, total)
+        self.assertEqual(sum(r['updates'] for r in districts) + located, total)
         for row in districts[:3]:
             one = report_page(self.user, 'dataUpdates', {**filters, 'district': row['_district']})
-            self.assertEqual(one['total'], row['submitted'], row['district'])
+            self.assertEqual(one['total'], row['updates'], row['district'])
 
     def test_an_update_approved_inside_the_window_is_listed_and_one_outside_is_not(self):
         item = self._window()
@@ -122,13 +122,15 @@ class CaseReportsDbTest(TestCase):
                            page_size=100)['rows']
         mine = [r for r in rows if r['_id'] == str(record.id)]
         self.assertEqual([r['flag'] for r in mine], ['PENDING_AT_LIST'])
+        self.assertIsNotNone(mine[0]['amount'])
+        self.assertIsNotNone(mine[0]['item_status'])
 
     def test_csv_export_has_the_header_and_respects_the_limit(self):
         from tasaf_payment.apps import TasafPaymentConfig
         with mock.patch.object(TasafPaymentConfig, 'audit_report_export_limit', 2):
             text = report_csv(self.user, 'dataUpdates')
         rows = list(csv.reader(io.StringIO(text)))
-        self.assertEqual(rows[0], REPORTS['dataUpdates'][1])
+        self.assertEqual(rows[0], REPORTS['dataUpdates'][3])
         self.assertLessEqual(len(rows) - 1, 2)
 
 
@@ -152,6 +154,14 @@ class CaseReportsDbTest(TestCase):
         whole = report_csv(self.user, 'accountChanges')
         with mock.patch('case_management.reports.EXPORT_CHUNK', 7):
             self.assertEqual(report_csv(self.user, 'accountChanges'), whole)
+
+
+    def test_location_changes_show_village_names_not_ids(self):
+        from case_management.reports import _place_names
+        from location.models import Location
+        village = Location.objects.filter(type='V', validity_to__isnull=True).first()
+        changes = _place_names([[{'field': 'location_id', 'before': village.id, 'after': str(village.id)}]])
+        self.assertEqual(changes[0][0], {'field': 'location_id', 'before': village.name, 'after': village.name})
 
 
 class CaseReportScopeDbTest(TestCase):
