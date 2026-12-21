@@ -91,7 +91,7 @@ class Query(graphene.ObjectType):
         CaseMemberDeactivationGQLType, orderBy=graphene.List(of_type=graphene.String))
     case_follow_up_remark = OrderedDjangoFilterConnectionField(
         CaseFollowUpRemarkGQLType, orderBy=graphene.List(of_type=graphene.String),
-        overdue_only=graphene.Boolean())
+        overdue_only=graphene.Boolean(), open_only=graphene.Boolean())
     case_management_summary = graphene.Field(CaseManagementSummaryGQLType)
     case_report = graphene.Field(graphene.JSONString, kind=graphene.String(required=True),
                                  filters=graphene.JSONString(), page=graphene.Int(), page_size=graphene.Int(),
@@ -328,6 +328,8 @@ class Query(graphene.ObjectType):
         from datetime import date
         _check(info.context.user, CaseManagementConfig.gql_followup_search_perms)
         qs = FollowUpRemark.objects.filter(is_deleted=False).order_by('-date_created')
+        if kwargs.get('open_only'):
+            qs = qs.filter(status__in=OPEN_FOLLOW_UP_STATUSES)
         if kwargs.get('overdue_only'):
             qs = qs.filter(status__in=OPEN_FOLLOW_UP_STATUSES,
                            resolved_at__isnull=True, due_date__lt=date.today())
