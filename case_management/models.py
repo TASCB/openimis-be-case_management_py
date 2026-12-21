@@ -20,6 +20,20 @@ def _scope_to_user(queryset, user, prefix):
     )
 
 
+def sees_own_submissions_only(user):
+    """Field staff who submit updates but cannot decide them: the TMO's queue is not theirs to read."""
+    from case_management.apps import CaseManagementConfig as cfg
+
+    if user is None or user.is_anonymous or getattr(user, 'is_imis_admin', False):
+        return False
+
+    def has_any(perms):
+        return any(user.has_perms([p]) for p in perms)
+
+    return (has_any(cfg.pending_update_submitter_perms)
+            and not has_any(cfg.gql_pending_update_decide_perms + cfg.gql_pending_update_tmu_decide_perms))
+
+
 class ChangeType(models.TextChoices):
     ACCOUNT_NUMBER = 'ACCOUNT_NUMBER', _('Account number')
     PROVIDER = 'PROVIDER', _('Provider / FSP')
@@ -366,7 +380,10 @@ class PendingDataUpdate(HistoryModel):
     def get_queryset(cls, queryset, user):
         if queryset is None:
             queryset = cls.objects.all()
-        return _scope_to_user(queryset, user, 'location')
+        queryset = _scope_to_user(queryset, user, 'location')
+        if sees_own_submissions_only(user):
+            queryset = queryset.filter(submitted_by_id=user.id)
+        return queryset
 
 
 class PendingUpdateNote(HistoryModel):

@@ -14,7 +14,8 @@ from case_management.tests.test_tmu_review_db import _user
 
 
 def _all_districts():
-    return mock.patch('case_management.models._scope_to_user', side_effect=lambda qs, *a: qs)
+    return [mock.patch(f'case_management.{module}._scope_to_user', side_effect=lambda qs, *a: qs)
+            for module in ('models', 'reports')]
 
 
 class CaseReportsDbTest(TestCase):
@@ -25,9 +26,9 @@ class CaseReportsDbTest(TestCase):
         self.user = _user('tz_auditor')
         if not self.user:
             self.skipTest('needs the tz_auditor user')
-        scope = _all_districts()
-        scope.start()
-        self.addCleanup(scope.stop)
+        for scope in _all_districts():
+            scope.start()
+            self.addCleanup(scope.stop)
 
     def _window(self):
         from tasaf_payment.models import PaylistItem

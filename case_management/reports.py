@@ -9,7 +9,7 @@ from django.db.models.functions import Cast, Concat
 
 from case_management.models import (
     ChangeType, Channel, DeactivationMode, HouseholdDeactivation, MemberDeactivation, PaymentChangeAudit,
-    PendingDataUpdate, PendingStatus, ReviewStage, UpdateType,
+    PendingDataUpdate, PendingStatus, ReviewStage, UpdateType, _scope_to_user,
 )
 
 MAX_LIST = 20
@@ -163,7 +163,7 @@ def _changes_text(changes):
 
 
 def _updates(user, f):
-    qs = PendingDataUpdate.get_queryset(PendingDataUpdate.objects.filter(is_deleted=False), user)
+    qs = _scope_to_user(PendingDataUpdate.objects.filter(is_deleted=False), user, 'location')
     qs = _district(_dates(qs, 'date_created', f), 'location', f)
     if f['types']:
         qs = qs.filter(update_type__in=f['types'])

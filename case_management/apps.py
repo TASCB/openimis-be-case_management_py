@@ -56,6 +56,8 @@ DEFAULT_CONFIG = {
     'gql_pending_update_decide_perms': ['290502'],
     'gql_pending_update_tmu_decide_perms': ['290503'],
     'gql_pending_update_note_perms': ['290504'],
+    # Holders of any of these who cannot decide see only their own pending updates.
+    'pending_update_submitter_perms': ['290203', '290204', '290206', '290302', '290303'],
     'gql_case_reports_perms': ['290601'],
 
     'enforce_payment_change_reason': False,
@@ -119,6 +121,7 @@ class CaseManagementConfig(AppConfig):
     gql_pending_update_search_perms = []
     gql_pending_update_tmu_decide_perms = []
     gql_pending_update_note_perms = []
+    pending_update_submitter_perms = []
     gql_case_reports_perms = []
     pending_update_tmu_review = True
     pending_update_tmu_review_types = []
