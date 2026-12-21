@@ -159,6 +159,17 @@ class TmuReviewDbTest(TestCase):
         self.assertEqual(result.get('code'), v.CM_WRONG_REVIEW_STAGE)
         apply.assert_not_called()
 
+    def test_a_tmo_note_on_an_update_at_hq_reaches_the_hq_approver(self):
+        from notifications.models import Notification
+        record = self.propose()
+        self.decide(self.tmo, record)
+        with self.captureOnCommitCallbacks(execute=True):
+            result = services.PendingUpdateService(self.tmo).add_note(record.id, 'Visited the household')
+        self.assertTrue(result['success'], result)
+        notice = Notification.objects.filter(recipient=self.tmu, type__code='case.update.hq_note').first()
+        self.assertIsNotNone(notice)
+        self.assertEqual(notice.body, 'Visited the household')
+
     def test_tmo_rejection_ends_it(self):
         record = self.propose()
         result, apply = self.decide(self.tmo, record, approve=False, note='wrong person')
