@@ -126,6 +126,7 @@ class PaymentChangeAudit(HistoryModel):
         indexes = [
             models.Index(fields=['payment_account', '-date_created'],
                          name='case_pca_account_idx'),
+            models.Index(fields=['-date_created'], name='case_pca_created_idx'),
             models.Index(fields=['group_beneficiary', '-date_created'],
                          name='case_pca_household_idx'),
             models.Index(fields=['is_material', '-date_created'],
@@ -348,6 +349,7 @@ class PendingDataUpdate(HistoryModel):
             models.Index(fields=['content_type', 'object_id'], name='case_pdu_target_idx'),
             models.Index(fields=['group', 'status'], name='case_pdu_group_idx'),
             models.Index(fields=['task'], name='case_pdu_task_idx'),
+            models.Index(fields=['-date_created'], name='case_pdu_created_idx'),
         ]
         constraints = [
             models.UniqueConstraint(

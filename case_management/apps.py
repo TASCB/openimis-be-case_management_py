@@ -56,6 +56,7 @@ DEFAULT_CONFIG = {
     'gql_pending_update_decide_perms': ['290502'],
     'gql_pending_update_tmu_decide_perms': ['290503'],
     'gql_pending_update_note_perms': ['290504'],
+    'gql_case_reports_perms': ['290601'],
 
     'enforce_payment_change_reason': False,
     'enable_payment_change_approval': False,
@@ -69,6 +70,7 @@ DEFAULT_CONFIG = {
     'reason_text_min_length': 10,
     'household_deceased_requires_single_member': True,
     'banner_cache_seconds': 60,
+    'report_before_payment_days': 14,
 
     'household_deactivation_reasons': DEFAULT_HOUSEHOLD_DEACTIVATION_REASONS,
     'member_deactivation_reasons': DEFAULT_MEMBER_DEACTIVATION_REASONS,
@@ -88,6 +90,7 @@ ALL_RIGHTS = [
     290301, 290302, 290303,
     290401, 290402, 290403,
     290501, 290502, 290503, 290504,
+    290601,
 ]
 
 MATERIAL_PAYMENT_FIELDS = frozenset({
@@ -116,6 +119,7 @@ class CaseManagementConfig(AppConfig):
     gql_pending_update_search_perms = []
     gql_pending_update_tmu_decide_perms = []
     gql_pending_update_note_perms = []
+    gql_case_reports_perms = []
     pending_update_tmu_review = True
     pending_update_tmu_review_types = []
     gql_pending_update_decide_perms = []
@@ -131,6 +135,7 @@ class CaseManagementConfig(AppConfig):
     reason_text_min_length = 10
     household_deceased_requires_single_member = True
     banner_cache_seconds = 60
+    report_before_payment_days = 14
 
     household_deactivation_reasons = DEFAULT_HOUSEHOLD_DEACTIVATION_REASONS
     member_deactivation_reasons = DEFAULT_MEMBER_DEACTIVATION_REASONS

@@ -93,6 +93,10 @@ class Query(graphene.ObjectType):
         CaseFollowUpRemarkGQLType, orderBy=graphene.List(of_type=graphene.String),
         overdue_only=graphene.Boolean())
     case_management_summary = graphene.Field(CaseManagementSummaryGQLType)
+    case_report = graphene.Field(graphene.JSONString, kind=graphene.String(required=True),
+                                 filters=graphene.JSONString(), page=graphene.Int(), page_size=graphene.Int(),
+                                 export=graphene.Boolean(),
+                                 description="Case management reports: one page of rows, or CSV with export")
     case_payment_providers = graphene.List(CasePaymentProviderGQLType)
     case_change_outcomes = graphene.List(
         CaseChangeOutcomeGQLType, client_mutation_ids=graphene.List(graphene.String, required=True))
@@ -169,6 +173,17 @@ class Query(graphene.ObjectType):
                 prefixes=row['mobile_prefixes'])
             for row in provider_list() if row['fsp_type'] in ('BANK', 'MOBILE')
         ]
+
+    def resolve_case_report(self, info, kind, filters=None, page=0, page_size=25, export=False, **kwargs):
+        from case_management.reports import CaseReportError, report_csv, report_page
+        user = info.context.user
+        _check(user, CaseManagementConfig.gql_case_reports_perms)
+        try:
+            if export:
+                return {'csv': report_csv(user, kind, filters)}
+            return report_page(user, kind, filters, page, page_size)
+        except CaseReportError as exc:
+            raise ValueError(_(str(exc)))
 
     def resolve_case_management_summary(self, info, **kwargs):
         from datetime import date

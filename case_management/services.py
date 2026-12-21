@@ -1500,7 +1500,7 @@ class DataUpdateService:
         return sorted(missing)
 
 
-def pending_changes(record):
+def pending_changes(record, versions=None):
     """Before/after of the fields a pending row names. A proposal reads both from its task; an
     applied edit reads `after` from the model's history and `before` from the row's snapshot."""
     summary = record.summary or {}
@@ -1524,7 +1524,8 @@ def pending_changes(record):
     target = record.target
     version = None
     if target is not None and summary.get('history_id'):
-        version = target.history.filter(history_id=summary['history_id']).first()
+        version = (versions.get(str(summary['history_id'])) if versions is not None
+                   else target.history.filter(history_id=summary['history_id']).first())
     after = snapshot(version.instance if version else target) if target is not None else {}
     return {n: {'before': summary['before'].get(n), 'after': _plain(_value_at(after, n))}
             for n in names}
