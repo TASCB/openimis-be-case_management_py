@@ -7,6 +7,7 @@ from django.utils.translation import gettext as _
 
 from core.schema import OrderedDjangoFilterConnectionField
 
+from case_management.account_corrections import ACCOUNT_LOCATION, provider_mismatch_q  # noqa: F401
 from case_management.apps import CaseManagementConfig
 from case_management.models import _scope_to_user
 from case_management.gql_mutations import (
@@ -31,33 +32,13 @@ from case_management.models import (
     FollowUpRemark, FollowUpStatus, HouseholdDeactivation, MemberDeactivation,
     OPEN_FOLLOW_UP_STATUSES, PaymentChangeAudit, PendingDataUpdate, PendingStatus,
 )
-from tasaf_payment.masking import mask_json_fields, mask_number_fields, sees_full_numbers
+from tasaf_payment.masking import mask_json_fields, mask_number_fields
 from tasks_management.gql_queries import TaskGQLType, TaskHistoryGQLType
 
 
 def _check(user, perms):
     if not user or user.is_anonymous or not user.id or not user.has_perms(perms):
         raise PermissionDenied(_("unauthorized"))
-
-
-ACCOUNT_LOCATION = 'group_beneficiary__group__location'
-
-
-def provider_mismatch_q():
-    from tasaf_payment import prefixes
-    from tasaf_payment.reports import fsp_names_for_code
-
-    table = prefixes.table()
-    match = Q(pk__in=[])
-    for code, own in table.items():
-        others = sorted({p for c, owned in table.items() if c != code for p in owned})
-        if not others:
-            continue
-        on_other = Q(account_number__regex=r'^255(%s)' % '|'.join(p[1:] for p in others))
-        if own:
-            on_other &= ~Q(account_number__regex=r'^255(%s)' % '|'.join(p[1:] for p in own))
-        match |= Q(fsp_name__in=fsp_names_for_code(code)) & on_other
-    return match
 
 
 def _any_level_location(location_uuid):
@@ -78,9 +59,17 @@ class Query(graphene.ObjectType):
         hhid=graphene.String(required=False),
         recipient_name=graphene.String(required=False),
         reason=graphene.String(required=False),
-        description="Payment accounts to correct: reason VERIFICATION_FAILED (default), INVALID_MOBILE "
+        description="Payment accounts to correct: reason VERIFICATION_FAILED (default), DORMANT, INVALID_MOBILE "
                     "PROVIDER_MISMATCH or WITHDRAWN (held back by a GePG send). Newest failure first. "
                     "ANY: every account, for a change of account.",
+    )
+    account_correction_export = graphene.String(
+        fsp_code=graphene.String(), location_id=graphene.Int(), hhid=graphene.String(),
+        recipient_name=graphene.String(), reason=graphene.String(), account_number__icontains=graphene.String(),
+        fsp_type=graphene.String(), file_format=graphene.String(), fields=graphene.List(graphene.String),
+        fields_columns=graphene.String(),
+        description="The filtered Account Corrections list; file_format csv (default) or xlsx. Returns the export "
+                    "name for core's fetch_export.",
     )
 
     case_payment_change_audit = OrderedDjangoFilterConnectionField(
@@ -248,66 +237,14 @@ class Query(graphene.ObjectType):
         return gql_optimizer.query(qs.order_by('group__code'), info)
 
     def resolve_account_correction(self, info, **kwargs):
-        """Accounts to correct: failed verification (default), or mobile-money accounts whose
-        number is not 255 + 9 digits. Corrected accounts leave the list on their own."""
         _check(info.context.user, CaseManagementConfig.gql_account_correction_search_perms)
-        from django.contrib.contenttypes.models import ContentType
-        from django.db.models import CharField, Exists, F, OuterRef, Subquery
-        from django.db.models.functions import Cast
-        from case_management.models import PendingDataUpdate, PendingStatus, UpdateType
-        from tasaf_payment.models import (
-            MuseVerificationRecord, MuseVerificationResult, PaymentAccount, VerificationStatus,
-        )
-        from tasaf_payment.msisdn import MSISDN_DB_PATTERN
+        from case_management.account_corrections import corrections
+        return gql_optimizer.query(corrections(info.context.user, **kwargs), info)
 
-        if kwargs.get('reason') == 'ANY':
-            qs = PaymentAccount.objects.filter(is_deleted=False)
-        elif kwargs.get('reason') == 'INVALID_MOBILE':
-            qs = PaymentAccount.objects.filter(is_deleted=False, fsp_type='MOBILE').exclude(
-                account_number__regex=MSISDN_DB_PATTERN)
-        elif kwargs.get('reason') == 'PROVIDER_MISMATCH':
-            qs = PaymentAccount.objects.filter(provider_mismatch_q(), is_deleted=False, fsp_type='MOBILE')
-        elif kwargs.get('reason') == 'WITHDRAWN':
-            qs = PaymentAccount.objects.filter(is_deleted=False, verification_status=VerificationStatus.FAILED,
-                                               json_ext__has_key='verification_withdrawn')
-        else:
-            qs = PaymentAccount.objects.filter(
-                is_deleted=False, verification_status=VerificationStatus.FAILED)
-        qs = _scope_to_user(qs.select_related('group_beneficiary__group'), info.context.user,
-                            ACCOUNT_LOCATION)
-        if kwargs.get('account_number__icontains') and not sees_full_numbers(info.context.user):
-            qs = qs.filter(account_number=kwargs['account_number__icontains'].strip())
-
-        if kwargs.get('location_id'):
-            qs = qs.filter(group_beneficiary__group__location_id=kwargs['location_id'])
-        if kwargs.get('fsp_code'):
-            from tasaf_payment.reports import fsp_names_for_code
-            qs = qs.filter(fsp_name__in=fsp_names_for_code(kwargs['fsp_code']))
-        if kwargs.get('hhid'):
-            qs = qs.filter(group_beneficiary__group__code__icontains=kwargs['hhid'])
-        if kwargs.get('recipient_name'):
-            term = kwargs['recipient_name']
-            qs = qs.filter(
-                group_beneficiary__group__groupindividuals__is_deleted=False,
-                group_beneficiary__group__groupindividuals__recipient_type='PRIMARY',
-            ).filter(
-                Q(group_beneficiary__group__groupindividuals__individual__first_name__icontains=term)
-                | Q(group_beneficiary__group__groupindividuals__individual__last_name__icontains=term)
-            ).distinct()
-
-        last_failure = (MuseVerificationRecord.objects
-                        .filter(payment_account=OuterRef('pk'), result=MuseVerificationResult.FAILED,
-                                is_deleted=False)
-                        .order_by('-received_at').values('received_at')[:1])
-        waiting = PendingDataUpdate.objects.filter(
-            content_type=ContentType.objects.get_for_model(PaymentAccount),
-            object_id=Cast(OuterRef('pk'), CharField()), update_type=UpdateType.PAYMENT_CHANGE,
-            status=PendingStatus.PENDING, is_deleted=False)
-        qs = qs.annotate(failed_on=Subquery(last_failure), waiting_for_approval=Exists(waiting))
-        if kwargs.get('reason') == 'ANY':
-            return gql_optimizer.query(qs.order_by('group_beneficiary__group__code', 'id'), info)
-        qs = qs.order_by(F('failed_on').desc(nulls_last=True), '-date_updated')
-        return gql_optimizer.query(qs, info)
+    def resolve_account_correction_export(self, info, **kwargs):
+        _check(info.context.user, CaseManagementConfig.gql_account_correction_search_perms)
+        from case_management.account_corrections import corrections, export
+        return export(info.context.user, corrections(info.context.user, **kwargs), kwargs.get('file_format') or 'csv')
 
     def resolve_case_payment_change_audit(self, info, **kwargs):
         _check(info.context.user, CaseManagementConfig.gql_payment_change_search_perms)

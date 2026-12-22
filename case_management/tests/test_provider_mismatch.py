@@ -82,7 +82,7 @@ class WithdrawnListTest(TestCase):
         from case_management.schema import Query
         info = mock.Mock(context=mock.Mock(user=self.user))
         with mock.patch('case_management.schema._check'), \
-                mock.patch('case_management.schema._scope_to_user', side_effect=lambda qs, *a: qs), \
+                mock.patch('case_management.account_corrections._scope_to_user', side_effect=lambda qs, *a: qs), \
                 mock.patch('case_management.schema.gql_optimizer.query', side_effect=lambda qs, info: qs):
             qs = Query().resolve_account_correction(info, **kwargs)
         return [a.id for a in qs if a.id in {x.id for x in self.accounts}]
