@@ -64,7 +64,20 @@ def waiting_members(group):
     return {m['individual_id'] for ext in rows for m in ext[MOBILE_PROPOSAL]['payload']['members']}
 
 
-def _shown(school, disabilities):
+def clean_answers(school, disabilities):
+    disabilities = disabilities or []
+    v.require(school in SCHOOL_CHOICES, v.CM_INVALID_MEMBER, f'Unknown school answer {school}')
+    v.require(set(disabilities) <= set(DISABILITIES), v.CM_INVALID_MEMBER, 'Unknown disability')
+    return [name for name in DISABILITIES if name in disabilities]
+
+
+def answer_values(school, disabilities, confirmed_by):
+    return {'in_primary': int(school == PRIMARY), 'in_secondary': int(school == SECONDARY),
+            **{f'disability_{name}': int(name in disabilities) for name in DISABILITIES},
+            CONFIRMED: {'at': timezone.now().isoformat(), 'by': confirmed_by}}
+
+
+def shown(school, disabilities):
     return {'school': school and f'SCHOOL_{school}',
             'disability': None if disabilities is None
             else [f'DISABILITY_{name.upper()}' for name in disabilities] or ['DISABILITY_NONE']}
@@ -90,10 +103,9 @@ class SchoolDisabilityService:
         if not _approved:
             return self._propose(group, members, people, reason_text, channel)
 
-        confirmed = {'at': timezone.now().isoformat(), 'by': submitted_by}
         with transaction.atomic():
             for row in members:
-                self._write(people[row['individual_id']], row, confirmed)
+                self._write(people[row['individual_id']], row, submitted_by)
             settle_household(group, self.user)
         return output_result_success({'group_id': str(group.id), 'members': len(members)})
 
@@ -102,13 +114,10 @@ class SchoolDisabilityService:
         v.require(members, v.CM_INVALID_MEMBER, 'Choose at least one member')
         out = {}
         for row in members:
-            key, school = str(row.get('individual_id')), row.get('school')
-            disabilities = row.get('disabilities') or []
+            key = str(row.get('individual_id'))
             v.require(key in people, v.CM_NOT_FOUND, 'The person is not an active member of this household')
-            v.require(school in SCHOOL_CHOICES, v.CM_INVALID_MEMBER, f'Unknown school answer {school}')
-            v.require(set(disabilities) <= set(DISABILITIES), v.CM_INVALID_MEMBER, 'Unknown disability')
-            out[key] = {'individual_id': key, 'school': school,
-                        'disabilities': [name for name in DISABILITIES if name in disabilities]}
+            out[key] = {'individual_id': key, 'school': row.get('school'),
+                        'disabilities': clean_answers(row.get('school'), row.get('disabilities'))}
         return list(out.values())
 
     def _propose(self, group, members, people, reason_text, channel):
@@ -123,7 +132,7 @@ class SchoolDisabilityService:
             if (now['confirmed'] and now['school'] == row['school']
                     and now['disabilities'] == row['disabilities']):
                 continue
-            before, after = _shown(now['school'], now['disabilities']), _shown(row['school'], row['disabilities'])
+            before, after = shown(now['school'], now['disabilities']), shown(row['school'], row['disabilities'])
             for field in ('school', 'disability'):
                 label = f'{field}|{name} ({person.dob.year})'
                 while label in changes:
@@ -139,13 +148,10 @@ class SchoolDisabilityService:
             {'fields': ['school', 'disability'], 'changes': changes, 'reason': reason_text},
             channel=resolve_channel(channel), is_addition=True)
 
-    def _write(self, person, row, confirmed):
-        rule = _rule()
-        answers = {'in_primary': int(row['school'] == PRIMARY), 'in_secondary': int(row['school'] == SECONDARY),
-                   CONFIRMED: confirmed}
+    def _write(self, person, row, confirmed_by):
+        answers = answer_values(row['school'], row['disabilities'], confirmed_by)
         for name, wg in DISABILITIES.items():
-            answers[f'disability_{name}'] = int(name in row['disabilities'])
-            if wg and rule.member_value(person, wg) is not None:
+            if wg and _rule().member_value(person, wg) is not None:
                 answers[wg] = answers[f'disability_{name}']
         person.json_ext = {**(person.json_ext or {}), **answers}
         person.save(user=self.user)

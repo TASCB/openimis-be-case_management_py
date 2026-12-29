@@ -123,6 +123,8 @@ class ProposeMemberAddMutation(BaseMutation):
         role = graphene.String(required=False)
         recipient_type = graphene.String(required=False)
         json_ext = graphene.JSONString(required=False)
+        school = graphene.String(required=False, description="NOT_IN_SCHOOL, PRIMARY or SECONDARY")
+        disabilities = graphene.List(graphene.String, description="Read with school; empty for none")
         reason_text = graphene.String(required=False)
         channel = graphene.String(required=False)
 
@@ -137,7 +139,7 @@ class ProposeMemberAddMutation(BaseMutation):
             group_id=data['group_id'], first_name=data['first_name'], last_name=data['last_name'],
             dob=data['dob'], role=data.get('role'), recipient_type=data.get('recipient_type'),
             json_ext=data.get('json_ext'), reason_text=data.get('reason_text'),
-            channel=data.get('channel')))
+            school=data.get('school'), disabilities=data.get('disabilities'), channel=data.get('channel')))
 
 
 class MemberSchoolDisabilityInput(graphene.InputObjectType):

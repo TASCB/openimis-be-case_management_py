@@ -796,7 +796,9 @@ class HouseholdCaseService:
     @register_service_signal('case_household_service.add_member')
     @_service_result
     def add_member(self, group_id, first_name, last_name, dob, role=None, recipient_type=None,
-                   json_ext=None, reason_text=None, channel=None, _approved=False):
+                   json_ext=None, reason_text=None, channel=None, school=None, disabilities=None,
+                   submitted_by=None, _approved=False):
+        from case_management import school_disability as answers
         from individual.models import Group, GroupIndividual
         from individual.services import GroupIndividualService, IndividualService
 
@@ -829,28 +831,38 @@ class HouseholdCaseService:
             individual__last_name__iexact=last_name, individual__dob=dob).first()
         v.require(existing is None, v.CM_MEMBER_EXISTS, 'This person is already in the household',
                   {'group_individual_id': str(existing.id) if existing else None})
+        if school:
+            disabilities = answers.clean_answers(school, disabilities)
 
         if not _approved:
+            payload = {'group_id': str(group.id), 'first_name': first_name, 'last_name': last_name,
+                       'dob': dob.isoformat(), 'role': role, 'recipient_type': recipient_type,
+                       'json_ext': json_ext or {}, 'reason_text': reason_text}
+            fields = ['first_name', 'last_name', 'dob', 'role', 'recipient_type']
+            summary = {'fields': fields, 'name': f'{first_name} {last_name}', 'reason': reason_text}
+            if school:
+                shown = {**{f: payload[f] for f in fields}, **answers.shown(school, disabilities)}
+                summary['changes'] = {f: {'before': None, 'after': value} for f, value in shown.items()}
+                payload.update(school=school, disabilities=disabilities, submitted_by=self.user.username)
             return MobileProposalService(self.user).propose(
-                'add_member', group, group,
-                {'group_id': str(group.id), 'first_name': first_name, 'last_name': last_name,
-                 'dob': dob.isoformat(), 'role': role, 'recipient_type': recipient_type,
-                 'json_ext': json_ext or {}, 'reason_text': reason_text},
+                'add_member', group, group, payload,
                 UpdateType.MEMBER_UPDATE,
                 Severity.CRITICAL if recipient_type == 'PRIMARY' else Severity.WARNING,
-                {'fields': ['first_name', 'last_name', 'dob', 'role', 'recipient_type'],
-                 'name': f'{first_name} {last_name}', 'reason': reason_text},
-                channel=resolve_channel(channel), is_addition=True)
+                summary, channel=resolve_channel(channel), is_addition=True)
 
+        json_ext = {k: value for k, value in (json_ext or {}).items() if k != answers.CONFIRMED}
+        if school:
+            json_ext.update(answers.answer_values(school, disabilities, submitted_by))
         with transaction.atomic():
             person = IndividualService(self.user).create({
                 'first_name': first_name, 'last_name': last_name, 'dob': dob,
-                'json_ext': json_ext or {}, 'location_id': group.location_id})
+                'json_ext': json_ext, 'location_id': group.location_id})
             v.require(person.get('success'), v.CM_INVALID_MEMBER, person.get('detail'))
             membership = GroupIndividualService(self.user).create({
                 'group_id': group.id, 'individual_id': person['data']['id'],
                 'role': role, 'recipient_type': recipient_type})
             v.require(membership.get('success'), v.CM_INVALID_MEMBER, membership.get('detail'))
+            answers.settle_household(group, self.user)
         return output_result_success({'individual_id': person['data']['id'],
                                       'group_individual_id': membership['data']['id']})
 

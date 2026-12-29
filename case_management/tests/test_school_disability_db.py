@@ -138,6 +138,33 @@ class SchoolDisabilityDbTest(TestCase):
             str(member.id), 'SHIFTED', date(2026, 12, 1), reason_text='moved to another village', _approved=True)
         self.assertFalse(self.paid()[2])
 
+    def test_a_new_member_is_added_with_their_answers(self):
+        from individual.models import Individual
+        self.update(self.rows((PRIMARY, []), (PRIMARY, []), (PRIMARY, [])))
+        service = services.HouseholdCaseService(self.user)
+        result = service.add_member(self.group.id, 'Zawadi', 'Test', '2015-02-01', role='DAUGHTER', school=SECONDARY,
+                                    disabilities=['hearing'], json_ext={CONFIRMED: {'by': 'someone else'}})
+        self.assertTrue(result['success'], result)
+        record = PendingDataUpdate.objects.get(id=result['data']['pending_id'])
+        self.assertTrue(services.needs_hq_approval(record))
+        changes = services.pending_changes(record)
+        self.assertEqual((changes['first_name']['after'], changes['school']['after'], changes['disability']['after']),
+                         ('Zawadi', 'SCHOOL_SECONDARY', ['DISABILITY_HEARING']))
+        proposal = record.json_ext[services.MOBILE_PROPOSAL]
+        applied = services.apply_mobile_proposal(self.user, proposal['action'], proposal['payload'])
+        self.assertTrue(applied['success'], applied)
+        now = answers_of(Individual.objects.get(id=applied['data']['individual_id']))
+        self.assertEqual((now['school'], now['disabilities'], now['confirmed']['by']),
+                         (SECONDARY, ['hearing'], 'Admin'))
+        self.assertEqual(self.paid(), (3, 1, True))
+
+    def test_a_new_member_without_answers_is_added_as_before(self):
+        result = services.HouseholdCaseService(self.user).add_member(
+            self.group.id, 'Zawadi', 'Test', '2015-02-01', json_ext={'gender': 'female'}, _approved=True)
+        self.assertTrue(result['success'], result)
+        from individual.models import Individual
+        self.assertIsNone(answers_of(Individual.objects.get(id=result['data']['individual_id']))['school'])
+
     def test_an_older_name_change_does_not_undo_it(self):
         from individual.services import IndividualService
         person = self.people[0]
