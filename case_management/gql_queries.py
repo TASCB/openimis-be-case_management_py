@@ -135,6 +135,7 @@ class CasePendingDataUpdateGQLType(DjangoObjectType):
     notes = graphene.JSONString(description="Reviewers' notes, oldest first: [{id, note, by, at}].")
     tmo_decision = graphene.JSONString(description="The TMO approval a TMU-stage edit carries: {by_name, at, note}.")
     waiting_for = graphene.String(description="Who decides next: TMO, PCT_OFFICER or E_PAYMENT_OFFICER.")
+    needs_hq_approval = graphene.Boolean()
     account_check = graphene.JSONString()
 
     class Meta:
@@ -172,6 +173,10 @@ class CasePendingDataUpdateGQLType(DjangoObjectType):
         from case_management.services import waiting_for
         return waiting_for(root)
 
+    def resolve_needs_hq_approval(root, info):
+        from case_management.services import needs_hq_approval
+        return needs_hq_approval(root)
+
     def resolve_notes(root, info):
         from case_management.services import pending_notes
         return pending_notes(root)
@@ -205,6 +210,16 @@ class VerificationAttemptGQLType(graphene.ObjectType):
 
     def resolve_match_member(root, info):
         return (root.match_details or {}).get('member')
+
+
+class CaseSchoolDisabilityGQLType(graphene.ObjectType):
+    group_id = graphene.String()
+    school = graphene.String()
+    disabilities = graphene.List(graphene.String)
+    survey_disability = graphene.Boolean(description="The survey's answer for the household still counts")
+    confirmed_at = graphene.String()
+    confirmed_by = graphene.String()
+    waiting = graphene.Boolean()
 
 
 class CasePendingChangeGQLType(graphene.ObjectType):

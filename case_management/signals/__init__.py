@@ -205,6 +205,21 @@ def _direct_update_target(signal_name, kwargs):
     return ctx, model.objects.filter(id=obj_data.get('id')).first()
 
 
+def keep_school_and_disability(**kwargs):
+    """A member edit carries a copy of json_ext taken when it was proposed: it must not undo answers approved since."""
+    from individual.models import Individual
+    from case_management.school_disability import ANSWER_KEYS
+
+    args, kwds, _ = _payload(kwargs)
+    obj_data = args[0] if args else kwds.get('obj_data')
+    if not isinstance(obj_data, dict) or not isinstance(obj_data.get('json_ext'), dict):
+        return
+    current = Individual.objects.filter(id=obj_data.get('id')).values_list('json_ext', flat=True).first() or {}
+    kept = {k: current[k] for k in ANSWER_KEYS if k in current}
+    others = {k: val for k, val in obj_data['json_ext'].items() if k not in ANSWER_KEYS}
+    obj_data['json_ext'] = {**others, **kept}
+
+
 def _on_direct_update(signal_name):
     def before(**kwargs):
         try:
@@ -279,6 +294,7 @@ def bind_service_signals():
         ('task_service.complete_task', on_data_update_task_complete),
     ) + tuple((name, after) for name, (_, after) in _DIRECT_UPDATE_HANDLERS.items())
     bind_service_signal('task_service.complete_task', before_task_completed, bind_type=ServiceSignalBindType.BEFORE)
+    bind_service_signal('individual_service.update', keep_school_and_disability, bind_type=ServiceSignalBindType.BEFORE)
     for name, (before, _) in _DIRECT_UPDATE_HANDLERS.items():
         try:
             bind_service_signal(name, before, bind_type=ServiceSignalBindType.BEFORE)

@@ -15,7 +15,7 @@ from case_management.gql_mutations import (
     ProposeMemberAddMutation,
     AddFollowUpRemarkMutation, DeactivateHouseholdMutation, DeactivateMemberMutation,
     AddPendingUpdateNoteMutation, DecidePendingUpdateMutation, ReactivateHouseholdMutation, ReactivateMemberMutation,
-    ReversePropagationMutation,
+    ReversePropagationMutation, UpdateSchoolDisabilityMutation,
     UpdateFollowUpRemarkMutation, UpdateHouseholdRepresentativeMutation,
     UpdatePaymentDetailsMutation, UpdatePaymentPhoneMutation,
 )
@@ -26,7 +26,7 @@ from case_management.gql_queries import (
     CaseHouseholdDeactivationGQLType, CaseMemberDeactivationGQLType,
     CasePaymentChangeAuditGQLType, CasePendingDataUpdateGQLType, CasePaymentProviderGQLType,
     CaseChangeOutcomeGQLType,
-    CaseHouseholdWithoutAccountGQLType, CasePendingChangeGQLType,
+    CaseHouseholdWithoutAccountGQLType, CasePendingChangeGQLType, CaseSchoolDisabilityGQLType,
 )
 from case_management.models import (
     FollowUpRemark, FollowUpStatus, HouseholdDeactivation, MemberDeactivation,
@@ -101,6 +101,26 @@ class Query(graphene.ObjectType):
     case_pending_data_update = OrderedDjangoFilterConnectionField(
         CasePendingDataUpdateGQLType, orderBy=graphene.List(of_type=graphene.String),
         parent_location=graphene.String(required=False), parent_location_level=graphene.Int(required=False))
+
+    case_school_disability = graphene.Field(CaseSchoolDisabilityGQLType, individual_id=graphene.UUID(required=True))
+
+    def resolve_case_school_disability(self, info, individual_id):
+        from individual.models import Individual
+        from case_management.school_disability import answers_of, waiting_members
+        from case_management.services import household_of, require_in_scope
+
+        _check(info.context.user, CaseManagementConfig.gql_case_view_perms)
+        person = Individual.objects.filter(id=individual_id, is_deleted=False).first()
+        group = household_of(person) if person else None
+        if group is None:
+            return None
+        require_in_scope(info.context.user, group)
+        now = answers_of(person)
+        confirmed = now['confirmed'] or {}
+        return CaseSchoolDisabilityGQLType(
+            group_id=str(group.id), school=now['school'], disabilities=now['disabilities'],
+            survey_disability=now['survey_disability'], confirmed_at=confirmed.get('at'),
+            confirmed_by=confirmed.get('by'), waiting=str(person.id) in waiting_members(group))
 
     def resolve_case_payment_account(self, info, group_id):
         user = info.context.user
@@ -291,6 +311,7 @@ class Mutation(graphene.ObjectType):
     update_payment_phone = UpdatePaymentPhoneMutation.Field()
     add_payment_account = AddPaymentAccountMutation.Field()
     propose_member_add = ProposeMemberAddMutation.Field()
+    update_school_disability = UpdateSchoolDisabilityMutation.Field()
     deactivate_household = DeactivateHouseholdMutation.Field()
     reactivate_household = ReactivateHouseholdMutation.Field()
     deactivate_member = DeactivateMemberMutation.Field()

@@ -85,6 +85,7 @@ DEFAULT_CONFIG = {
     'pending_update_tmu_review': True,
     'pending_update_tmu_review_types': ['HOUSEHOLD_UPDATE', 'MEMBER_UPDATE', 'REPRESENTATIVE_CHANGE', 'DEACTIVATION',
                                         'PAYMENT_CHANGE'],
+    'pending_update_tmo_final_actions': ['school_disability'],
 
     'seed_rights': True,
 }
@@ -130,6 +131,7 @@ class CaseManagementConfig(AppConfig):
     gql_case_reports_perms = []
     pending_update_tmu_review = True
     pending_update_tmu_review_types = []
+    pending_update_tmo_final_actions = []
     gql_pending_update_decide_perms = []
 
     enforce_payment_change_reason = False

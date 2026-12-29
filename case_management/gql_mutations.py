@@ -9,6 +9,7 @@ from core.gql.gql_mutations.base_mutation import BaseMutation
 from core.schema import OpenIMISMutation
 
 from case_management.apps import CaseManagementConfig
+from case_management.school_disability import SchoolDisabilityService
 from case_management.services import (
     FollowUpService, HouseholdCaseService, PaymentChangeService, PendingUpdateService,
 )
@@ -136,6 +137,35 @@ class ProposeMemberAddMutation(BaseMutation):
             group_id=data['group_id'], first_name=data['first_name'], last_name=data['last_name'],
             dob=data['dob'], role=data.get('role'), recipient_type=data.get('recipient_type'),
             json_ext=data.get('json_ext'), reason_text=data.get('reason_text'),
+            channel=data.get('channel')))
+
+
+class MemberSchoolDisabilityInput(graphene.InputObjectType):
+    individual_id = graphene.UUID(required=True)
+    school = graphene.String(required=True, description="NOT_IN_SCHOOL, PRIMARY or SECONDARY")
+    disabilities = graphene.List(
+        graphene.String, description="visual, hearing, mobility, memory, selfcare, mute, albinism; empty for none")
+
+
+class UpdateSchoolDisabilityMutation(BaseMutation):
+    _mutation_module = "case_management"
+    _mutation_class = "UpdateSchoolDisabilityMutation"
+
+    class Input(OpenIMISMutation.Input):
+        group_id = graphene.UUID(required=True)
+        members = graphene.List(graphene.NonNull(MemberSchoolDisabilityInput), required=True)
+        reason_text = graphene.String(required=False)
+        channel = graphene.String(required=False)
+
+    @classmethod
+    def _validate_mutation(cls, user, **data):
+        _require(user, CaseManagementConfig.gql_member_add_perms)
+
+    @classmethod
+    def _mutate(cls, user, **data):
+        _strip_client(data)
+        return _run(lambda: SchoolDisabilityService(user).update(
+            group_id=data['group_id'], members=data['members'], reason_text=data.get('reason_text'),
             channel=data.get('channel')))
 
 

@@ -906,6 +906,8 @@ class HouseholdCaseService:
         if successor_id:
             self._promote_successor(successor_id, membership)
         GroupIndividual.objects.filter(pk=membership.pk).update(is_active=False)
+        from case_management.school_disability import settle_household
+        settle_household(membership.group, self.user)
         return record
 
     def _restore_membership(self, record):
@@ -918,6 +920,9 @@ class HouseholdCaseService:
         record.reactivated_at = timezone.now()
         record.reactivated_by = self.user
         record.save(user=self.user)
+        if membership:
+            from case_management.school_disability import settle_household
+            settle_household(membership.group, self.user)
 
     @staticmethod
     def _has_successor_candidate(membership):
@@ -1135,7 +1140,7 @@ class PendingUpdateService:
         else:
             v.require(self.user.has_perms(CaseManagementConfig.gql_pending_update_decide_perms),
                       v.CM_WRONG_REVIEW_STAGE, 'This update is waiting for TMO review')
-            if stage == ReviewStage.TMO and approve:
+            if stage == ReviewStage.TMO and approve and needs_hq_approval(record):
                 return self._send_to_tmu(record, note)
         return self._apply_decision(record, approve, note)
 
@@ -1285,6 +1290,11 @@ def review_stage(record):
     if not needs_tmu_review(record.is_proposal, record.update_type):
         return None
     return record.review_stage or ReviewStage.TMO
+
+
+def needs_hq_approval(record):
+    action = (record.json_ext or {}).get(MOBILE_PROPOSAL, {}).get('action')
+    return bool(review_stage(record)) and action not in (CaseManagementConfig.pending_update_tmo_final_actions or ())
 
 
 def _person_name(user):
@@ -1501,6 +1511,7 @@ class DataUpdateService:
         """Fields of an approved task that the record does not hold. The task executor discards
         the update's result, so this is the only way a failed apply becomes visible."""
         from individual.models import GroupIndividual
+        from case_management.school_disability import ANSWER_KEYS
 
         target = _task_target(task)
         incoming = (task.data or {}).get('incoming_data') or {}
@@ -1513,7 +1524,7 @@ class DataUpdateService:
             if key == 'json_ext':
                 current = _as_dict(target.json_ext)
                 missing += [f'json_ext.{k}' for k, val in _as_dict(wanted).items()
-                            if _norm(current.get(k)) != _norm(val)]
+                            if k not in ANSWER_KEYS and _norm(current.get(k)) != _norm(val)]
             elif key == 'individuals_data':
                 members = {str(i) for i in GroupIndividual.objects.filter(
                     group=target, is_deleted=False).values_list('individual_id', flat=True)}
@@ -1531,6 +1542,8 @@ def pending_changes(record, versions=None):
     names = summary.get('fields') or []
     if not names:
         return None
+    if 'changes' in summary:
+        return summary['changes']
     proposal = (record.json_ext or {}).get(MOBILE_PROPOSAL)
     if record.is_proposal and proposal:
         payload = proposal.get('payload') or {}
@@ -1569,6 +1582,9 @@ def apply_mobile_proposal(user, action, payload):
         return HouseholdCaseService(user).update_representative(_approved=True, **payload)
     if action == 'add_member':
         return HouseholdCaseService(user).add_member(_approved=True, **payload)
+    if action == 'school_disability':
+        from case_management.school_disability import SchoolDisabilityService
+        return SchoolDisabilityService(user).update(_approved=True, **payload)
     if action == 'reactivate_household':
         return HouseholdCaseService(user).reactivate_household(_approved=True, **payload)
     if action == 'reactivate_member':
