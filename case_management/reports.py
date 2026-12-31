@@ -157,9 +157,20 @@ def _place_names(changes_lists):
     return changes_lists
 
 
+def _value_text(value):
+    if value is None:
+        return ''
+    if isinstance(value, (list, tuple)):
+        return ', '.join(_value_text(v) for v in value)
+    for prefix in ('SCHOOL_', 'DISABILITY_'):
+        if isinstance(value, str) and value.startswith(prefix):
+            return value[len(prefix):].replace('_', ' ').lower()
+    return str(value)
+
+
 def _changes_text(changes):
-    return '; '.join(f"{c['field']}: {c['before'] if c['before'] is not None else ''} → "
-                     f"{c['after'] if c['after'] is not None else ''}" for c in changes)
+    return '; '.join(f"{c['field'].replace('|', ' of ', 1)}: {_value_text(c['before'])} → {_value_text(c['after'])}"
+                     for c in changes)
 
 
 def _updates(user, f):

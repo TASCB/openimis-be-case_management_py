@@ -9,7 +9,7 @@ from django.core.exceptions import PermissionDenied
 from django.test import TestCase
 
 from case_management.models import PendingDataUpdate, PendingStatus
-from case_management.reports import REPORTS, CaseReportError, report_csv, report_page
+from case_management.reports import REPORTS, CaseReportError, _changes_text, report_csv, report_page
 from case_management.tests.test_tmu_review_db import _user
 
 
@@ -39,6 +39,15 @@ class CaseReportsDbTest(TestCase):
         if not item:
             self.skipTest('needs a generated paylist in a payment window')
         return item
+
+    def test_changes_read_as_words_in_the_csv(self):
+        text = _changes_text([
+            {'field': 'school|Asha Juma (2015)', 'before': None, 'after': 'SCHOOL_NOT_IN_SCHOOL'},
+            {'field': 'disability|Asha Juma (2015)', 'before': ['DISABILITY_VISUAL', 'DISABILITY_MUTE'],
+             'after': ['DISABILITY_NONE']},
+            {'field': 'last_name', 'before': 'Juma', 'after': 'Musa'}])
+        self.assertEqual(text, 'school of Asha Juma (2015):  → not in school; '
+                               'disability of Asha Juma (2015): visual, mute → none; last_name: Juma → Musa')
 
     def test_every_report_pages_with_its_columns(self):
         item = self._window()
